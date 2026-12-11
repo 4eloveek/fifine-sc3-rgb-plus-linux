@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+here=$(dirname "$(realpath "$0")")
+app="$here/usr/lib/sc3-rgb-plus"
+# Use the original executable for menu/login launches, not the transient mount.
+if [ "${APPDIR:-}" = "$here" ] && [ -n "${APPIMAGE:-}" ]; then
+    export SC3_RGB_APPIMAGE_LAUNCHER="$APPIMAGE"
+else
+    export SC3_RGB_APPIMAGE_LAUNCHER="$here/AppRun"
+fi
+exec "$app/python/bin/python3" -IBS "$app/launch" "$@"

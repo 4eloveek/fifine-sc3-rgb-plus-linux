@@ -1,4 +1,4 @@
-"""End-to-end smoke check: Qt widgets connected to the real Rust demo process."""
+"""Qt + Rust demo check. Pass the package's private app directory to test an install."""
 
 import sys
 import time
@@ -6,14 +6,18 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
+installed = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
+if installed:
+    sys.path[:0] = [str(installed), str(installed / "vendor")]
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QColorDialog, QInputDialog, QPushButton
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from sc3rgb.app import ASSETS, Bridge, Window, backend_path
+from sc3rgb.app import ASSETS, SPEED_INDEX, Bridge, Window, backend_path
 
 
 def until(predicate):
@@ -46,14 +50,67 @@ def preview_sample(mixer, position):
     return image.pixelColor(round(point.x() * ratio), round(point.y() * ratio))
 
 
+def check_zone_animations(window, frames):
+    window.stack.setCurrentIndex(0)
+    for effect in ("rainbow_wave", "matrix", "color_matrix", "ripple"):
+        start = len(frames)
+        window.more_actions[effect].trigger()
+        assert window.speed_panel.isVisible() and window.animation_hint.isVisible()
+        assert not window.zone_panel.isVisible()
+        assert window.color_fields.isEnabled() == (effect == "ripple")
+
+        def distinct_frames():
+            return {tuple(map(tuple, event["colors"])) for event in frames[start:]
+                    if event.get("effect") == effect and "colors" in event}
+
+        until(lambda: window.animation_preview == (effect, True) and len(distinct_frames()) >= 3)
+        until(lambda: any(len(set(frame)) >= 3 for frame in distinct_frames()))
+        assert len(window.mixer.zone_levels) == 12 and window.mixer.selected_zone is None
+        if effect == "color_matrix":
+            assert all(len(set(frame)) == 12 and all(any(rgb) for rgb in frame) for frame in distinct_frames())
+            assert all(window.mixer.zone_levels)
+        if effect == "rainbow_wave":
+            lit = preview_sample(window.mixer, (755, 795))
+            window.brightness.setValue(0)
+            until(lambda: window.mixer.zone_levels == (0,) * 12)
+            unlit = preview_sample(window.mixer, (755, 795))
+            assert max(lit.red(), lit.green(), lit.blue()) > unlit.lightness() + 100
+            window.brightness.setValue(100)
+
+    window.set_color(QColor("#3264EA"))
+    window.speed.setValue(78)
+    window.brightness.setValue(63)
+    window.add_preset()
+    with patch.object(QInputDialog, "getText", return_value=("Ripples", True)):
+        window.apply_button.click()
+    until(lambda: window.settings["lighting"]["effect"] == "ripple" and window.settings["lighting"]["brightness"] == 63)
+    preset = window.settings["selected"]
+    assert window.settings["presets"][preset]["lighting"]["speeds"][SPEED_INDEX["ripple"]] == 78
+    window.select_preset(0)
+    until(lambda: frames[-1].get("color") == [255, 255, 255])
+    assert window.animation_preview is None and not window.mixer.zone_levels
+    window.select_preset(preset)
+    until(lambda: window.animation_preview == ("ripple", True))
+    assert window.speed.value() == 78 and window.brightness.value() == 63 and window.hex_field.text() == "#3264EA"
+    window.stop_light()
+    until(lambda: window.hardware.get("lighting_stopped"))
+    assert window.animation_preview is None and not window.mixer.zone_levels
+
+
 def main():
     app = QApplication([])
     app.setStyle("Fusion")
     executable = backend_path()
     assert executable, "Build the Rust backend first"
+    if installed:
+        assert Path(executable) == installed / "sc3-rgb-backend"
+        assert ASSETS == installed / "sc3rgb/assets"
+        for name in ("fifine_sc3_rgb_plus", "sc3_mixer_base", "sc3_rgb_mask", "sc3_rgb_glow_mask"):
+            assert not QPixmap(str(ASSETS / f"{name}.png")).isNull(), f"Missing image: {name}"
     bridge = Bridge(executable, True)
     frames = []
-    bridge.event.connect(lambda event: frames.append(event) if event["type"] in ("demo_color", "demo_zone_colors") else None)
+    bridge.event.connect(lambda event: frames.append(event)
+                         if event["type"] in ("demo_color", "demo_zone_colors", "animation_frame") else None)
     window = Window(bridge, QIcon(str(ASSETS / "fifine_sc3_rgb_plus.png")), True)
     window.show()
     bridge.start()
@@ -251,6 +308,10 @@ def main():
         assert window.brightness_title.text() == "Яркость зоны" and window.mixer.selected_zone == 0
         assert window.zone_select.itemText(2) == "RGB и нижний светодиод"
         assert window.more_actions["rgb_zones"].text() == "Зоны RGB"
+        assert [window.more_actions[code].text() for code in ("rainbow_wave", "matrix", "ripple")] == [
+            "Бегущая радуга", "Матрица", "Расходящаяся волна",
+        ]
+        assert window.more_actions["color_matrix"].text() == "Цветная матрица"
         assert window.apply_button.text().endswith("Применить")
         assert "имитация USB" in window.health.text()
         assert "событие USB №4" in window.usb_event_detail.text()
@@ -271,9 +332,33 @@ def main():
         window.light_switch.click()
         until(lambda: window.settings["lighting"]["enabled"])
 
+        window.open_settings(3)
+        routes = window.line_in_select
+        assert window.tabs[3].text() == "Звук" and routes.isEnabled()
+        assert routes.currentData() == "both"
+        assert routes.itemText(1) == "Только в наушники" and routes.itemText(2) == "Только в USB-микрофон"
+        for route in ("headphones", "both", "usb_mic"):
+            routes.activated.emit(routes.findData(route))
+            until(lambda: window.settings["line_in_route"] == route
+                  and window.hardware["profile"]["line_in_route"] == route and routes.currentData() == route)
+        reconnect_events = []
+        bridge.event.connect(reconnect_events.append)
+        window.reconnect()
+        until(lambda: any(event["type"] == "state" for event in reconnect_events))
+        assert window.settings["line_in_route"] == "usb_mic" and routes.currentData() == "usb_mic"
+
         # Simulate the status that the backend reports after booting ordinary RGB+ 1.5.
         demo_hardware = window.hardware
-        window.hardware = {**demo_hardware, "zones_install": True, "zones_rollback": False, "update": False}
+        legacy_profile = {**demo_hardware["profile"], "line_in_route": None}
+        window.hardware = {**demo_hardware, "profile": legacy_profile, "line_in_available": False,
+                           "zones_install": True, "zones_rollback": True}
+        window.sync_status()
+        assert not routes.isEnabled() and window.line_in_updates.isVisible()
+        window.line_in_updates.click()
+        assert window.settings_stack.currentIndex() == 1 and window.fw_update.text() == "Обновить RGB Zones"
+        assert window.fw_rollback.isVisible()
+        window.hardware = {**window.hardware, "profile": {**legacy_profile, "firmware": "rgb15"},
+                           "zones_rollback": False, "update": False}
         window.open_settings(1)
         window.sync_status()
         assert window.fw_update.text() == "Установить RGB Zones" and window.fw_update.isEnabled()
@@ -289,9 +374,11 @@ def main():
         window.hardware = demo_hardware
         window.language_select.setCurrentIndex(window.language_select.findData("en"))
         until(lambda: window.settings["language"] == "en" and window.tabs[0].text() == "Custom Buttons")
+        assert routes.currentText() == "USB microphone only" and routes.isEnabled()
         assert window.zone_select.itemText(2) == "RGB + Lower LED" and window.draft == draft
         assert "Connect a compatible FIFINE SC3" in window.transfer.text()
-        print("Qt + Rust: presets, effects, CUSTOM A–D, clickable mixer, firmware dialog and live language switching passed")
+        check_zone_animations(window, frames)
+        print("Qt + Rust: presets, effects, animated zones, CUSTOM A–D, clickable mixer, Line In, firmware and live language switching passed")
     finally:
         bridge.stop()
         window.close()

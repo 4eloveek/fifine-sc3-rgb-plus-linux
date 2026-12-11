@@ -6,7 +6,41 @@ A native Linux port of [FIFINE SC3 RGB+ v2.5.2](https://github.com/wopln/FIFINE-
 
 Tested on Linux Mint 22.3 (x86-64). [Main window](docs/preview.png) · [Lighting effects](docs/effects.png)
 
-## Getting started
+## Install a package (x86-64)
+
+Download a package from [the 0.3.1 release](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1), or see the [build instructions](packaging/README.md) for producing packages in `dist/`. Run the install command from the directory containing the corresponding file.
+
+| Distribution | Install |
+| --- | --- |
+| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.1-1_amd64.deb` |
+| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.1-1.fc44.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.1-1.x86_64.rpm` |
+| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.1-1-x86_64.pkg.tar.zst` |
+
+Build the Arch-style package on the target distribution to match its system libraries. The system packages install the udev rule for SC3 and FlashBoot; unplug and reconnect the mixer after installing. Open **FIFINE SC3 RGB+** from the application menu, or run `sc3-rgb-plus --demo` to try it without a mixer. The default language is English; select **Русский** in **Settings → Language** to switch and save it.
+
+### AppImage
+
+The AppImage includes Python and PySide6 and runs on x86-64 Linux with glibc 2.34 or newer and the usual desktop libraries. It uses the system's `curl` for firmware downloads and `gio` for `.desktop` shortcuts.
+
+```bash
+chmod +x sc3-rgb-plus-0.3.1-x86_64.AppImage
+./sc3-rgb-plus-0.3.1-x86_64.AppImage --demo
+./sc3-rgb-plus-0.3.1-x86_64.AppImage --install-desktop
+```
+
+Run the image without arguments to connect to the mixer. `--install-desktop` adds a shortcut and icon for your user; run it again if you move the image. If FUSE is unavailable, run with `--appimage-extract-and-run --demo` to try it, or use `--appimage-extract` and run `squashfs-root/AppRun` from a permanent location for menu and login launches.
+
+For USB access, install the `70-fifine-sc3-rgb.rules` file included next to the AppImage (also [available in the project](udev/70-fifine-sc3-rgb.rules)):
+
+```bash
+sudo install -Dm644 70-fifine-sc3-rgb.rules /etc/udev/rules.d/70-fifine-sc3-rgb.rules
+sudo udevadm control --reload-rules
+```
+
+Unplug and reconnect the mixer. See [AppImage dependencies](packaging/README.md#appimage-runtime-dependencies) if Qt reports a missing system library.
+
+## Run from source
 
 You need Rust 1.88 or newer, a C compiler, Python 3.10 or newer with `venv`, `curl` for firmware downloads, and `gio` for launching `.desktop` entries. The Python dependencies are installed by `pip` below.
 
@@ -37,17 +71,22 @@ The same commands are available in **Settings → Troubleshooting → USB access
 
 - Edit colors with the HSV wheel or HEX and RGB fields. The app includes static and animated effects, adjustable speed and brightness, and presets. **Apply** saves the current settings; **Stop** restores the mixer's built-in lighting.
 - With [RGB Zones firmware](docs/rgb-zones.md), click a button in the mixer preview to edit that zone's color and brightness. The preview shows all 12 zones together. The RGB button and lower indicator share a zone. **Apply** saves the complete palette.
+- **More effects** includes **Rainbow Wave**, **Matrix**, and **Ripple** for RGB Zones. Rainbow colors move from button to button, Matrix sends green drops down the panel, and Ripple spreads your selected color from the center. **Color Matrix** keeps all 12 zones lit in different colors and fades smoothly between shuffled palettes. The preview animates every zone; each effect has its own speed and can be saved as a preset.
 - **More effects → Button Flash** sets four colors for button feedback. On release, CUSTOM A–D briefly change the color of the whole mixer before it fades back.
 - Under **Settings → Custom Buttons → Choose App**, assign a `.desktop` entry or an executable to each button. **Enable Custom Button Shortcuts** uses silent USB events on firmware with CBTN v4. Actions run on button release. **Test App** launches an assignment independently of the physical button.
 - **Start with Linux** restores the saved configuration at login. The window can stay in the system tray or start minimized when the tray is unavailable. Settings are stored in `~/.config/sc3-rgb-plus/settings.json`, or under `$XDG_CONFIG_HOME` if set.
 
 ## Firmware
 
-- [RGB Zones](docs/rgb-zones.md) is the recommended firmware. On a mixer running regular RGB+ 1.5 with CBTN v4, select **Settings → Updates → Install RGB Zones**. The app downloads the verified upstream image, applies the patch locally, and then asks for confirmation. **Choose RGB Zones File…** accepts the same image built separately.
+- [RGB Zones](docs/rgb-zones.md) is the recommended firmware. On a mixer running regular RGB+ 1.5 with CBTN v4, select **Settings → Updates → Install RGB Zones**. On an older RGB Zones build, select **Update RGB Zones**. The app downloads the verified upstream image, applies the patch locally, and then asks for confirmation. **Choose RGB Zones File…** accepts the current image built separately.
 - If the mixer is running Stock V22 or RGB+ 1.4, first use **Update Firmware** to install regular RGB+ 1.5. With RGB Zones installed, use **Identify RGB Zones…** to test the panel or **Restore RGB+ 1.5** to return to the regular version.
 - **Settings → Troubleshooting → Restore Original Firmware** restores Stock V22. If an update is interrupted, reconnect the mixer to its original USB port so the app can associate it with FlashBoot. Logs are available under **Firmware Logs**.
 
-Firmware binaries are obtained separately. See [STATUS.md](STATUS.md) for which operations have been checked on physical hardware and which have been simulated.
+Firmware binaries are obtained separately.
+
+### Line In routing
+
+In `0.2.9`, **Settings → Audio → Line In routing** offers **Headphones only**, **USB microphone only** and **Headphones and USB microphone**. Update RGB Zones first to enable the control on your SC3. It changes where the Line In signal goes while keeping the physical microphone active. The default is both outputs, using the original mix. The app saves the choice and applies it again when the mixer reconnects. `--demo` previews the setting without a mixer.
 
 ## Development and diagnostics
 

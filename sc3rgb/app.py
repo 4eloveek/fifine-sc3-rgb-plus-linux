@@ -35,9 +35,20 @@ MORE_ANIMATED_EFFECTS = (("two_tone_fade", "Two-tone Fade"), ("two_tone_switch",
                         ("double_flash", "Double Flash"), ("candle", "Candle"))
 ZONE_EFFECT = "rgb_zones"
 PRIMARY_ZONE = ZONE_NAMES.index("CUSTOM A")
-MORE_EFFECTS = MORE_ANIMATED_EFFECTS + (("button_flash", "Button Flash"), (ZONE_EFFECT, "RGB Zones"))
-SPEED_INDEX = {code: index for index, (code, _) in enumerate(EFFECTS[1:] + MORE_ANIMATED_EFFECTS)}
+ZONE_ANIMATIONS = (("rainbow_wave", "Rainbow Wave"), ("matrix", "Matrix"),
+                   ("ripple", "Ripple"), ("color_matrix", "Color Matrix"))
+ANIMATION_HINTS = {
+    "rainbow_wave": "Rainbow colors sweep around the buttons.",
+    "matrix": "Green drops fall down the panel, leaving a fading trail.",
+    "ripple": "A wave in the selected color spreads from the center.",
+    "color_matrix": "All buttons stay lit in different colors, fading smoothly to each new palette.",
+}
+MORE_EFFECTS = MORE_ANIMATED_EFFECTS + (("button_flash", "Button Flash"), (ZONE_EFFECT, "RGB Zones")) + ZONE_ANIMATIONS
+SPEED_INDEX = {code: index for index, (code, _) in enumerate(EFFECTS[1:] + MORE_ANIMATED_EFFECTS + ZONE_ANIMATIONS)}
+FIXED_ZONE_PALETTES = {"rainbow_wave", "matrix", "color_matrix"}
 TWO_TONE = {"two_tone_fade", "two_tone_switch"}
+LINE_IN_ROUTES = (("both", "Headphones and USB microphone"),
+                  ("headphones", "Headphones only"), ("usb_mic", "USB microphone only"))
 DEFAULT_LIGHT = {
     "color": [255, 120, 0], "brightness": 100, "effect": "static", "speeds": [50] * len(SPEED_INDEX),
     "enabled": True, "secondary_color": [0, 128, 255],
@@ -105,9 +116,9 @@ QMenu::item:selected, QListWidget::item:selected { background: #30251a; }
 def backend_path():
     if os.environ.get("SC3_RGB_BACKEND"):
         return os.environ["SC3_RGB_BACKEND"]
-    for profile in ("release", "debug"):
-        path = PROJECT / "target" / profile / "sc3-rgb-backend"
-        if path.is_file():
+    for directory in (PROJECT, PROJECT / "target/release", PROJECT / "target/debug"):
+        path = directory / "sc3-rgb-backend"
+        if path.is_file() and os.access(path, os.X_OK):
             return str(path)
     return shutil.which("sc3-rgb-backend")
 
@@ -252,9 +263,10 @@ def choose_action(parent, pad):
 
 
 class Window(QMainWindow):
-    def __init__(self, bridge, icon, demo):
+    def __init__(self, bridge, icon, demo, launcher=None):
         super().__init__()
         self.bridge, self.icon, self.demo = bridge, icon, demo
+        self.launcher = launcher
         self.settings = {}
         self.hardware = {}
         self.draft = deepcopy(DEFAULT_LIGHT)
@@ -268,6 +280,7 @@ class Window(QMainWindow):
         self.exiting = False
         self.latest_action_attempt = 0
         self.accent_hex = ""
+        self.animation_preview = None
         self.setWindowTitle(NAME)
         self.setWindowIcon(icon)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
@@ -513,6 +526,8 @@ class Window(QMainWindow):
         effects_menu = QMenu(self.more_effects)
         self.more_actions = {}
         for code, name in MORE_EFFECTS:
+            if code == ZONE_EFFECT:
+                effects_menu.addSeparator()
             action = menu_action(effects_menu, name)
             action.setCheckable(True)
             action.triggered.connect(lambda _checked, code=code: self.effect_changed(code))
@@ -536,6 +551,8 @@ class Window(QMainWindow):
         speed.setContentsMargins(0, 5, 0, 0)
         self.speed, self.speed_text, _ = self.add_slider(speed, "Speed", 1, "Slow", "Fast", self.speed_changed)
         controls.addWidget(self.speed_panel)
+        self.animation_hint = label("", "secondary", wrap=True)
+        controls.addWidget(self.animation_hint)
 
         self.two_tone_panel = QWidget()
         secondary = QHBoxLayout(self.two_tone_panel)
@@ -636,7 +653,7 @@ class Window(QMainWindow):
         nav = QVBoxLayout()
         group = QButtonGroup(panel)
         self.tabs = []
-        for index, title in enumerate(("Custom Buttons", "Updates", "Troubleshooting")):
+        for index, title in enumerate(("Custom Buttons", "Updates", "Troubleshooting", "Audio")):
             entry = button(title, height=46)
             entry.setFixedWidth(177)
             entry.setCheckable(True)
@@ -647,7 +664,7 @@ class Window(QMainWindow):
         nav.addStretch(1)
         body.addLayout(nav)
         self.settings_stack = QStackedWidget()
-        for page in (self.custom_settings(), self.update_settings(), self.troubleshooting()):
+        for page in (self.custom_settings(), self.update_settings(), self.troubleshooting(), self.audio_settings()):
             scroll = QScrollArea()
             scroll.viewport().setObjectName("settingsViewport")
             scroll.setWidgetResizable(True)
@@ -747,7 +764,7 @@ class Window(QMainWindow):
         area.setContentsMargins(16, 12, 16, 12)
         self.current_fw = label("Current: Not detected", "section")
         area.addWidget(self.current_fw)
-        area.addWidget(label("Recommended: RGB Zones (CBTN v4)", "secondary", wrap=True))
+        area.addWidget(label("Recommended: RGB Zones with Line In routing", "secondary", wrap=True))
         row = QHBoxLayout()
         self.fw_help = label("Connect a supported FIFINE SC3.", "muted", wrap=True)
         row.addWidget(self.fw_help, 1)
@@ -756,9 +773,43 @@ class Window(QMainWindow):
         row.addWidget(self.fw_file)
         row.addWidget(self.fw_update)
         area.addLayout(row)
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        self.fw_rollback = button("Restore RGB+ 1.5", action=lambda: self.begin_firmware("rgb"))
+        actions.addWidget(self.fw_rollback)
         self.zone_test_button = button("Identify RGB Zones…", action=self.open_zone_test)
-        area.addWidget(self.zone_test_button, 0, Qt.AlignmentFlag.AlignRight)
+        actions.addWidget(self.zone_test_button)
+        area.addLayout(actions)
         layout.addWidget(mixer)
+        layout.addStretch(1)
+        return panel
+
+    def audio_settings(self):
+        panel, layout = self.page_card("Audio", "Choose where the signal from the SC3 Line In jack goes.")
+        controls = card("subcard")
+        area = QVBoxLayout(controls)
+        area.setContentsMargins(16, 12, 16, 12)
+        area.addWidget(label("Line In routing", "section"))
+        row = QHBoxLayout()
+        self.line_in_select = QComboBox()
+        localize(self.line_in_select, "accessibleName", "Line In routing")
+        for route, title in LINE_IN_ROUTES:
+            self.line_in_select.addItem(tr(title), route)
+        self.line_in_select.setEnabled(False)
+        self.line_in_select.activated.connect(
+            lambda index: self.bridge.send("set_line_in_route", route=self.line_in_select.itemData(index))
+        )
+        row.addWidget(self.line_in_select)
+        row.addStretch(1)
+        self.line_in_updates = button("Firmware Updates…", action=lambda: self.select_settings(1))
+        self.line_in_updates.hide()
+        row.addWidget(self.line_in_updates)
+        area.addLayout(row)
+        self.line_in_status = label("Connect your FIFINE SC3 over USB", "secondary", wrap=True)
+        self.line_in_status.setTextFormat(Qt.TextFormat.PlainText)
+        area.addWidget(self.line_in_status)
+        area.addWidget(label("This setting controls only Line In. It does not mute your microphone.", "muted", wrap=True))
+        layout.addWidget(controls)
         layout.addStretch(1)
         return panel
 
@@ -781,7 +832,7 @@ class Window(QMainWindow):
         box = QVBoxLayout(access)
         box.setContentsMargins(16, 12, 16, 12)
         box.addWidget(label("USB access", "section"))
-        box.addWidget(label("Install the project udev rule once, then unplug and reconnect the mixer.", "secondary", wrap=True))
+        box.addWidget(label("After installing the udev rule, unplug and reconnect the mixer.", "secondary", wrap=True))
         commands = QHBoxLayout()
         commands.addWidget(button("Copy USB Setup Commands", action=self.copy_udev))
         commands.addWidget(button("Reconnect", action=self.reconnect))
@@ -914,8 +965,11 @@ class Window(QMainWindow):
             self.sync_zone_swatches()
             self.sync_zone_hint()
             self.mixer.set_zone_lights(self.draft["zone_colors"], self.draft["zone_brightness"], self.draft["enabled"], zone)
-        else:
+        elif effect not in ANIMATION_HINTS:
             self.mixer.set_light(color, brightness, self.draft["enabled"])
+        self.wheel.setEnabled(effect not in FIXED_ZONE_PALETTES)
+        self.color_fields.setEnabled(effect not in FIXED_ZONE_PALETTES)
+        self.sync_animation()
         if effect in self.effect_buttons:
             self.effect_buttons[effect].setChecked(True)
         elif active := self.effect_group.checkedButton():
@@ -974,6 +1028,39 @@ class Window(QMainWindow):
         else:
             text = "Connect an SC3 running RGB Zones firmware to preview individual colors."
         localize(self.zone_hint, "text", text)
+
+    def animation_target(self):
+        effect = self.draft["effect"]
+        if (effect in ANIMATION_HINTS and self.draft["enabled"] and self.hardware.get("rgb")
+                and not self.hardware.get("lighting_stopped") and self.hardware.get("zone_test") is None):
+            return effect, bool(self.hardware.get("zone_count"))
+        return None
+
+    def sync_animation(self):
+        hint = ANIMATION_HINTS.get(self.draft["effect"])
+        self.animation_hint.setVisible(hint is not None)
+        if hint is None:
+            self.animation_preview = None
+            return
+        if not self.hardware.get("zone_count"):
+            hint = ("RGB Zones is required for per-button animation. Showing a whole-mixer effect."
+                    if self.hardware.get("rgb") else "Connect an SC3 running RGB Zones to run per-button animations.")
+        localize(self.animation_hint, "text", hint)
+        target = self.animation_target()
+        if target is None or self.animation_preview != target:
+            self.mixer.set_light(QColor(*self.draft["color"]), 0, False)
+            self.animation_preview = None
+
+    def show_animation_frame(self, event):
+        zones = "colors" in event
+        target = (event["effect"], zones)
+        if self.animation_target() != target:
+            return
+        if zones:
+            self.mixer.set_zone_frame(event["colors"])
+        else:
+            self.mixer.set_light(QColor(*event["color"]), 100, True)
+        self.animation_preview = target
 
     @staticmethod
     def paint_color_button(swatch, rgb, prefix=""):
@@ -1038,6 +1125,8 @@ class Window(QMainWindow):
         self.preview_timer.start()
         if effect == ZONE_EFFECT:
             self.lighting_scroll.verticalScrollBar().setValue(0)
+        elif effect in ANIMATION_HINTS:
+            QTimer.singleShot(0, lambda: self.lighting_scroll.ensureWidgetVisible(self.animation_hint, 0, 4))
         elif effect in TWO_TONE or effect == "button_flash":
             panel = self.button_flash_panel if effect == "button_flash" else self.two_tone_panel
             QTimer.singleShot(0, lambda: self.lighting_scroll.ensureWidgetVisible(panel, 0, 4))
@@ -1125,7 +1214,7 @@ class Window(QMainWindow):
         preset = self.settings["presets"][index]
         if saved := preset.get("lighting"):
             self.draft = deepcopy(saved)
-        elif self.draft["effect"] == ZONE_EFFECT:
+        elif self.draft["effect"] == ZONE_EFFECT or self.draft["effect"] in ANIMATION_HINTS:
             self.draft["effect"] = "static"
         self.draft.update(color=preset["color"].copy(), brightness=preset["brightness"], enabled=True)
         self.sync_lighting()
@@ -1160,7 +1249,9 @@ class Window(QMainWindow):
     def apply_light(self):
         name = None
         if self.adding:
-            default = tr("RGB Zones") if self.draft["effect"] == ZONE_EFFECT else QColor(*self.draft["color"]).name().upper()
+            effect = self.draft["effect"]
+            default = (self.more_actions[effect].text() if effect == ZONE_EFFECT or effect in ANIMATION_HINTS
+                       else QColor(*self.draft["color"]).name().upper())
             name, accepted = QInputDialog.getText(self, tr("Add Preset"), tr("Preset name"), text=default)
             if not accepted:
                 return
@@ -1182,8 +1273,11 @@ class Window(QMainWindow):
             self.bridge.send("set_action", button=pad, action=action)
 
     def set_autostart(self, enabled):
-        self.bridge.send("set_autostart", enabled=enabled, python=str(Path(sys.executable).absolute()),
-                         project=str(PROJECT) if (PROJECT / "Cargo.toml").is_file() else None)
+        if self.launcher:
+            self.bridge.send("set_autostart", enabled=enabled, launcher=self.launcher)
+        else:
+            self.bridge.send("set_autostart", enabled=enabled, python=str(Path(sys.executable).absolute()),
+                             project=str(PROJECT) if (PROJECT / "Cargo.toml").is_file() else None)
 
     def start_update_check(self):
         localize(self.update_detail, "text", "Checking…")
@@ -1194,13 +1288,17 @@ class Window(QMainWindow):
         self.bridge.send("reconnect")
 
     def copy_udev(self):
-        path = PROJECT / "udev/70-fifine-sc3-rgb.rules"
-        if path.is_file():
-            text = f"sudo install -m 644 {shlex.quote(str(path))} /etc/udev/rules.d/\nsudo udevadm control --reload-rules"
-            QApplication.clipboard().setText(text)
-            self.message("USB setup commands copied. Reconnect SC3 after running them.")
-        else:
-            self.message("Get the udev rule from the project sources.")
+        rule_name = "70-fifine-sc3-rgb.rules"
+        path = PROJECT / "udev" / rule_name
+        commands = ["sudo udevadm control --reload-rules"]
+        if not any((directory / rule_name).is_file() for directory in
+                   (Path("/etc/udev/rules.d"), Path("/usr/lib/udev/rules.d"))):
+            if not path.is_file():
+                self.message("Get the udev rule from the project sources.")
+                return
+            commands.insert(0, f"sudo install -m 644 {shlex.quote(str(path))} /etc/udev/rules.d/")
+        QApplication.clipboard().setText("\n".join(commands))
+        self.message("USB setup commands copied. Reconnect SC3 after running them.")
 
     def open_logs(self):
         path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sc3-rgb-plus/logs"
@@ -1230,6 +1328,10 @@ class Window(QMainWindow):
     def main_firmware_target(self):
         return "rgb_zones" if self.hardware.get("zones_install") else "rgb"
 
+    def zones_firmware_action(self):
+        profile = self.hardware.get("profile") or {}
+        return "Update RGB Zones" if profile.get("firmware") == "rgb_zones" else "Install RGB Zones"
+
     def choose_firmware(self, target):
         build_dir = PROJECT / "build"
         local_zones = target == "rgb_zones"
@@ -1245,7 +1347,7 @@ class Window(QMainWindow):
             return
         title = {
             "rgb": "Restore RGB+ 1.5" if self.hardware.get("zones_rollback") else "Install RGB+ Firmware",
-            "rgb_zones": "Install RGB Zones",
+            "rgb_zones": self.zones_firmware_action(),
             "stock": "Restore Original Firmware",
         }[target]
         self.firmware_busy = True
@@ -1296,6 +1398,8 @@ class Window(QMainWindow):
         localize_detail(self.health, "toolTip", detail)
         version = {"stock": "Stock V22", "rgb14": "RGB+ 1.4", "rgb15": "RGB+ 1.5",
                    "rgb_zones": "RGB Zones"}.get(profile.get("firmware"), "—")
+        if profile.get("line_in_route") is not None:
+            version = "RGB Zones + Line In"
         localize(self.fw_version, "text", "FW: {version}", version=tr(version))
         localize(self.usb_text, "text", "∿  Connected to FIFINE SC3" if connected else "∿  Connect FIFINE SC3")
         self.usb_text.setStyleSheet("color: #45e67c;" if connected else "color: #b0b0b0;")
@@ -1323,13 +1427,14 @@ class Window(QMainWindow):
         can_rollback = self.hardware.get("zones_rollback", False)
         can_prepare = can_update or can_install_zones or can_rollback
         self.enable_rgb.setVisible(can_update or can_install_zones)
-        localize(self.enable_rgb, "text", "Install RGB Zones" if can_install_zones else "Enable RGB Control")
+        localize(self.enable_rgb, "text", self.zones_firmware_action() if can_install_zones else "Enable RGB Control")
         self.custom_update.setVisible(can_update and not supported)
-        action = ("Install RGB Zones" if can_install_zones else "Restore RGB+ 1.5" if can_rollback else "Update Firmware")
+        action = (self.zones_firmware_action() if can_install_zones else "Restore RGB+ 1.5" if can_rollback else "Update Firmware")
         localize(self.fw_update, "text", action)
         localize(self.fw_file, "text", "Choose RGB Zones File…" if can_install_zones else "Choose Firmware File…")
         self.fw_update.setEnabled(can_prepare)
         self.fw_file.setEnabled(can_prepare)
+        self.fw_rollback.setVisible(can_install_zones and can_rollback)
         localize(self.current_fw, "text", "Current: {version}", version=tr(status if recovery else version))
         if can_install_zones:
             localize(self.fw_help, "text", "Prepares RGB Zones locally from verified RGB+ 1.5.")
@@ -1349,6 +1454,27 @@ class Window(QMainWindow):
         self.sync_light_detail()
         self.sync_flash_hint()
         self.sync_zone_hint()
+        self.sync_animation()
+        self.sync_line_in(profile, connected, recovery)
+
+    def sync_line_in(self, profile, connected, recovery):
+        ready = self.hardware.get("line_in_available", False)
+        reported = profile.get("line_in_route")
+        active = reported or self.settings.get("line_in_route", "both")
+        with QSignalBlocker(self.line_in_select):
+            self.line_in_select.setCurrentIndex(max(0, self.line_in_select.findData(active)))
+        self.line_in_select.setEnabled(ready)
+        self.line_in_updates.setVisible(connected and reported is None)
+        if problem := self.hardware.get("line_in_problem"):
+            localize_detail(self.line_in_status, "text", problem)
+        elif ready:
+            localize(self.line_in_status, "text", "Demo · simulated routing" if self.demo else "Your choice is restored when the mixer reconnects.")
+        elif reported is not None:
+            localize(self.line_in_status, "text", "SC3 control is unavailable")
+        elif connected and not recovery:
+            localize(self.line_in_status, "text", "Requires the updated RGB Zones firmware with Line In routing.")
+        else:
+            localize(self.line_in_status, "text", "Connect your FIFINE SC3 over USB")
 
     def sync_state(self, event):
         next_settings = event["settings"]
@@ -1367,6 +1493,9 @@ class Window(QMainWindow):
             with QSignalBlocker(self.zone_select):
                 for index, name in enumerate(ZONE_NAMES):
                     self.zone_select.setItemText(index, tr(name))
+            with QSignalBlocker(self.line_in_select):
+                for index, (_, title) in enumerate(LINE_IN_ROUTES):
+                    self.line_in_select.setItemText(index, tr(title))
         if accept:
             self.take_light = self.adding = False
             self.selected = self.settings.get("selected")
@@ -1407,7 +1536,9 @@ class Window(QMainWindow):
                 localize_detail(self.launch_detail, "text", summary)
                 self.launch_detail.setStyleSheet("color: #ff8884;" if event.get("status") == "failed" else "")
                 self.message(summary)
-        elif kind == "demo_color" and self.draft["effect"] != ZONE_EFFECT:
+        elif kind == "animation_frame":
+            self.show_animation_frame(event)
+        elif kind == "demo_color" and self.draft["effect"] != ZONE_EFFECT and self.draft["effect"] not in ANIMATION_HINTS:
             self.mixer.set_light(QColor(*event["color"]), 100, self.draft["enabled"])
         elif kind == "update_check":
             localize_detail(self.update_detail, "text", detail)
@@ -1459,14 +1590,16 @@ def open_guard(window):
     return server
 
 
-def main():
-    parser = argparse.ArgumentParser(description="FIFINE SC3 RGB+ for Linux Mint")
+def main(*, launcher=None):
+    parser = argparse.ArgumentParser(prog=Path(launcher).name if launcher else None,
+                                     description="FIFINE SC3 RGB+ for Linux")
     parser.add_argument("--demo", action="store_true", help="Preview with simulated USB; no device access")
     parser.add_argument("--start-hidden", action="store_true", help="Start in the system tray")
     args = parser.parse_args()
-    app = QApplication([sys.argv[0]])
+    app = QApplication(["sc3-rgb-plus"])
     app.setStyle("Fusion")
     app.setApplicationName(NAME)
+    app.setDesktopFileName("sc3-rgb-plus")
     icon = QIcon(str(ASSETS / "fifine_sc3_rgb_plus.png"))
     app.setWindowIcon(icon)
     exe = backend_path()
@@ -1474,7 +1607,7 @@ def main():
         QMessageBox.critical(None, NAME, tr("Rust backend is missing. Build it in the project folder with cargo build --release --locked."))
         return 1
     bridge = Bridge(exe, args.demo)
-    window = Window(bridge, icon, args.demo)
+    window = Window(bridge, icon, args.demo, launcher)
     server = open_guard(window) if not args.demo else None
     if not args.demo and server is None:
         return 0

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+case "$1" in
+    configure|remove)
+        # Also allow installation in a chroot with no running udev daemon.
+        udevadm control --reload-rules >/dev/null 2>&1 || :
+        ;;
+esac

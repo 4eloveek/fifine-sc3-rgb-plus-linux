@@ -8,3 +8,5 @@ target/
 *.mva
 *.MVA
 /NEXT_SESSION.md
+/AGENTS.md
+/STATUS.md

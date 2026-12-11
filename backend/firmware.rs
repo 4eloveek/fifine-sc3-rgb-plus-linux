@@ -49,7 +49,7 @@ impl Target {
     pub fn label(self) -> &'static str {
         match self {
             Self::Rgb => "RGB+ Firmware 1.5 (CBTN v4)",
-            Self::RgbZones => "RGB Zones (experimental, CBTN v4)",
+            Self::RgbZones => "RGB Zones with Line In routing (CBTN v4)",
             Self::Stock => "Original Stock V22",
         }
     }
@@ -58,7 +58,7 @@ impl Target {
         match self {
             Self::Rgb => "02dacd0f2692e4ea064647378718047ded3c197081b53a26a95a0e8bdf6f9acf",
             // Reproducible image from firmware/build_rgb_zones.py; see docs/rgb-zones.md.
-            Self::RgbZones => "1a2a6b5e6ebbaa76241caace63dbc257be517b27029484d24eca361f85f96116",
+            Self::RgbZones => "6ceff322b51ae08bdd0b42b419354d8135cc9d7e97e1477d4d46b3cb6bef30c7",
             Self::Stock => "01a282431c3d82ffd64aa7095f8e151893f459094e2c5ee08010dba430cffcdd",
         }
     }
@@ -66,7 +66,7 @@ impl Target {
     fn crc(self) -> u16 {
         match self {
             Self::Rgb => 0xfb45,
-            Self::RgbZones => 0xbb48,
+            Self::RgbZones => 0x7427,
             Self::Stock => 0x4531,
         }
     }
@@ -76,7 +76,7 @@ impl Target {
             Self::Rgb => {
                 profile.firmware == Firmware::Rgb15 && profile.current() && profile.buttons
             }
-            Self::RgbZones => profile.supports_zones() && profile.buttons,
+            Self::RgbZones => profile.supports_line_in() && profile.buttons,
             Self::Stock => profile.firmware == Firmware::Stock,
         }
     }
@@ -87,7 +87,7 @@ impl Target {
                 profile.firmware,
                 Firmware::Stock | Firmware::Rgb14 | Firmware::RgbZones
             ),
-            Self::RgbZones => profile.firmware == Firmware::Rgb15 && profile.current(),
+            Self::RgbZones => profile.current() && !profile.supports_line_in(),
             Self::Stock => profile.supports_rgb(),
         }
     }

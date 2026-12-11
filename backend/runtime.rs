@@ -2,7 +2,10 @@ use crate::{
     error,
     firmware::{self, Package, Target},
     lighting::{Effect, Lighting, LightingFrame, ZoneColors, BUTTON_FLASH_DURATION, ZONE_COUNT},
-    usb::{self, ButtonEndpoint, Connection, Device, DirectButtons, Firmware, Kind, Profile},
+    usb::{
+        self, ButtonEndpoint, Connection, Device, DirectButtons, Firmware, Kind, LineInRoute,
+        Profile,
+    },
     Error, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -190,6 +193,7 @@ struct Settings {
     autostart: bool,
     check_updates: bool,
     language: Language,
+    line_in_route: LineInRoute,
     recovery_port: Option<String>,
 }
 
@@ -220,6 +224,7 @@ impl Default for Settings {
             autostart: false,
             check_updates: true,
             language: Language::default(),
+            line_in_route: LineInRoute::default(),
             recovery_port: None,
         }
     }
@@ -264,8 +269,13 @@ fn desktop_word(value: &Path) -> Result<String> {
     Ok(format!("\"{escaped}\""))
 }
 
-fn autostart(enabled: bool, python: &Path, project: Option<&Path>) -> Result<()> {
-    let path = config_home().join("autostart/fifine-sc3-rgb-plus.desktop");
+fn autostart(
+    path: &Path,
+    enabled: bool,
+    python: Option<&Path>,
+    project: Option<&Path>,
+    launcher: Option<&Path>,
+) -> Result<()> {
     if !enabled {
         match fs::remove_file(path) {
             Ok(()) => return Ok(()),
@@ -273,15 +283,24 @@ fn autostart(enabled: bool, python: &Path, project: Option<&Path>) -> Result<()>
             Err(err) => return Err(err.into()),
         }
     }
-    let program = desktop_word(python)?;
+    let (program, args, project) = if let Some(launcher) = launcher {
+        (launcher, "", None)
+    } else {
+        (
+            python.ok_or_else(|| error("Missing autostart command"))?,
+            " -m sc3rgb",
+            project,
+        )
+    };
+    let program = desktop_word(program)?;
     let workdir = if let Some(project) = project {
         desktop_word(project)?;
         format!("Path={}\n", project.to_string_lossy().replace('\\', "\\\\"))
     } else {
         String::new()
     };
-    let text = format!("[Desktop Entry]\nType=Application\nName=FIFINE SC3 RGB+\nExec={program} -m sc3rgb --start-hidden\n{workdir}Terminal=false\nX-GNOME-Autostart-enabled=true\n");
-    atomic_write(&path, text.as_bytes())
+    let text = format!("[Desktop Entry]\nType=Application\nName=FIFINE SC3 RGB+\nExec={program}{args} --start-hidden\n{workdir}Terminal=false\nX-GNOME-Autostart-enabled=true\n");
+    atomic_write(path, text.as_bytes())
 }
 
 #[derive(Deserialize)]
@@ -326,14 +345,18 @@ enum Request {
     },
     SetAutostart {
         enabled: bool,
-        python: PathBuf,
+        python: Option<PathBuf>,
         project: Option<PathBuf>,
+        launcher: Option<PathBuf>,
     },
     SetUpdateCheck {
         enabled: bool,
     },
     SetLanguage {
         language: Language,
+    },
+    SetLineInRoute {
+        route: LineInRoute,
     },
     CheckUpdates,
     PrepareFirmware {
@@ -372,6 +395,7 @@ struct Runtime {
     shortcut_mode_owned: bool,
     shortcut_retry: Retry,
     control_retry: Retry,
+    line_in_problem: Option<String>,
     button_counts: [u64; 4],
     detail: String,
     since: Instant,
@@ -426,6 +450,7 @@ impl Runtime {
             shortcut_mode_owned: false,
             shortcut_retry: Retry::default(),
             control_retry: Retry::default(),
+            line_in_problem: None,
             button_counts: [0; 4],
             detail: "Checking the device".into(),
             since: Instant::now(),
@@ -472,6 +497,9 @@ impl Runtime {
                 "lighting_stopped": self.lighting_stopped,
                 "zone_count": if self.can_test_zones() { ZONE_COUNT } else { 0 },
                 "zone_test": self.zone_test,
+                "line_in_available": (self.demo || self.connection.is_some())
+                    && profile.is_some_and(Profile::supports_line_in),
+                "line_in_problem": self.line_in_problem,
                 "update": rgb_available && !zones,
                 "restore": self.can_prepare(Target::Stock),
                 "zones_install": self.can_prepare(Target::RgbZones),
@@ -527,6 +555,7 @@ impl Runtime {
         self.shortcut_retry = Retry::default();
         self.connection = None;
         self.profile = None;
+        self.line_in_problem = None;
         self.last_frame = None;
         self.button_flash = None;
         self.default_pending = false;
@@ -540,6 +569,7 @@ impl Runtime {
                 firmware: Firmware::RgbZones,
                 cbtn: 4,
                 buttons: true,
+                line_in_route: Some(self.settings.line_in_route),
             });
             self.detail = "Demo device · simulated USB".into();
             self.active_shortcuts = self.settings.shortcuts;
@@ -595,6 +625,12 @@ impl Runtime {
                     self.connection = Some(connection);
                     self.profile = Some(profile);
                     self.since = Instant::now();
+                    if self.profile.as_ref().is_some_and(|p| {
+                        p.line_in_route
+                            .is_some_and(|active| active != self.settings.line_in_route)
+                    }) {
+                        let _ = self.apply_line_in_route(self.settings.line_in_route);
+                    }
                     self.recover_shortcuts(true);
                 }
                 Err(err) => {
@@ -609,6 +645,25 @@ impl Runtime {
             }
         }
         self.state();
+    }
+
+    fn apply_line_in_route(&mut self, route: LineInRoute) -> Result<()> {
+        let profile = self
+            .profile
+            .as_mut()
+            .filter(|p| p.supports_line_in())
+            .ok_or_else(|| error("Connect an SC3 with Line In routing firmware"))?;
+        if !self.demo {
+            let connection = self
+                .connection
+                .as_mut()
+                .ok_or_else(|| error("SC3 control is unavailable"))?;
+            let applied = usb::set_line_in_route(connection, route);
+            self.line_in_problem = applied.as_ref().err().map(usb::friendly);
+            applied?;
+        }
+        profile.line_in_route = Some(route);
+        Ok(())
     }
 
     fn configure_shortcuts(&mut self) -> Result<()> {
@@ -809,7 +864,18 @@ impl Runtime {
                     .map(|connection| usb::default_lighting(connection))
             } else if !self.lighting_stopped && self.last_frame != Some(frame) {
                 self.last_frame = Some(frame);
-                if self.demo {
+                if self.draft.effect.is_zone_animation() {
+                    let effect = self.draft.effect;
+                    let event = match frame {
+                        LightingFrame::Global(color) => {
+                            json!({"type":"animation_frame","effect":effect,"color":color})
+                        }
+                        LightingFrame::Zones(colors) => {
+                            json!({"type":"animation_frame","effect":effect,"colors":colors})
+                        }
+                    };
+                    send(event);
+                } else if self.demo {
                     let event = match frame {
                         LightingFrame::Global(color) => json!({"type":"demo_color","color":color}),
                         LightingFrame::Zones(colors) => {
@@ -976,6 +1042,9 @@ impl Runtime {
         if lighting.effect != self.draft.effect || lighting.speeds != self.draft.speeds {
             self.since = Instant::now();
         }
+        if lighting.effect != self.draft.effect {
+            self.last_frame = None;
+        }
         if lighting.effect != self.draft.effect || !lighting.enabled {
             self.button_flash = None;
         }
@@ -1003,8 +1072,8 @@ impl Runtime {
             } => {
                 lighting.normalize();
                 self.settings.selected = if add || preset.is_none() {
-                    let default = if lighting.effect == Effect::RgbZones {
-                        "RGB Zones".into()
+                    let default = if let Some(label) = lighting.effect.preset_label() {
+                        label.into()
                     } else {
                         let [r, g, b] = lighting.color;
                         format!("#{r:02X}{g:02X}{b:02X}")
@@ -1126,9 +1195,16 @@ impl Runtime {
                 enabled,
                 python,
                 project,
+                launcher,
             } => {
                 if !self.demo {
-                    autostart(enabled, &python, project.as_deref())?;
+                    autostart(
+                        &config_home().join("autostart/fifine-sc3-rgb-plus.desktop"),
+                        enabled,
+                        python.as_deref(),
+                        project.as_deref(),
+                        launcher.as_deref(),
+                    )?;
                 }
                 self.settings.autostart = enabled;
                 self.save()?;
@@ -1146,6 +1222,14 @@ impl Runtime {
                     return Err(err);
                 }
                 self.state();
+            }
+            Request::SetLineInRoute { route } => {
+                let result = self.apply_line_in_route(route).and_then(|()| {
+                    self.settings.line_in_route = route;
+                    self.save()
+                });
+                self.state();
+                result?;
             }
             Request::CheckUpdates => self.check_updates(),
             Request::PrepareFirmware { target, path } => self.prepare(target, path)?,
@@ -1244,9 +1328,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ui_language_defaults_to_english_and_survives_a_settings_reload() {
+    fn language_and_line_in_have_legacy_defaults_and_survive_a_settings_reload() {
         let old: Settings = serde_json::from_str(r#"{"check_updates":false}"#).unwrap();
         assert!(matches!(old.language, Language::En));
+        assert_eq!(old.line_in_route, LineInRoute::Both);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -1255,10 +1340,12 @@ mod tests {
         let mut runtime = Runtime::new(path.clone(), false);
         runtime.settings = old;
         runtime.settings.language = Language::Ru;
+        runtime.settings.line_in_route = LineInRoute::UsbMic;
         runtime.save().unwrap();
         let reopened = Runtime::new(path.clone(), false);
         fs::remove_dir_all(path).unwrap();
         assert!(matches!(reopened.settings.language, Language::Ru));
+        assert_eq!(reopened.settings.line_in_route, LineInRoute::UsbMic);
         assert!(!reopened.settings.check_updates);
     }
 
@@ -1323,6 +1410,26 @@ mod tests {
             "Waiting for ACL".into()
         ));
         assert_eq!(retry.problem.as_deref(), Some("Waiting for ACL"));
+    }
+
+    #[test]
+    fn installed_autostart_uses_the_stable_launcher_and_can_be_removed() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = env::temp_dir().join(format!(
+            "sc3-autostart-{}-{stamp}.desktop",
+            std::process::id()
+        ));
+        let launcher = Path::new("/home/sample/Applications/SC3 RGB+.AppImage");
+        autostart(&path, true, None, None, Some(launcher)).unwrap();
+        let entry = fs::read_to_string(&path).unwrap();
+        autostart(&path, false, None, None, None).unwrap();
+        assert!(!path.exists());
+        let command = r#"Exec="/home/sample/Applications/SC3 RGB+.AppImage" --start-hidden"#;
+        assert!(entry.lines().any(|line| line == command));
+        assert!(!entry.lines().any(|line| line.starts_with("Path=")));
     }
 
     #[test]

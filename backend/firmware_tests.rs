@@ -19,6 +19,8 @@ struct Simulator {
     stage: usize,
     initial_firmware: Firmware,
     return_firmware: Firmware,
+    initial_line_in: bool,
+    return_line_in: bool,
     boot_on_other_port: bool,
     wrong_ack: bool,
     stale_erase: bool,
@@ -52,6 +54,8 @@ impl Simulator {
             stage: 0,
             initial_firmware,
             return_firmware,
+            initial_line_in: false,
+            return_line_in: matches!(package.target, Target::RgbZones),
             boot_on_other_port: false,
             wrong_ack: false,
             stale_erase: false,
@@ -161,6 +165,11 @@ impl Reports for Link {
                     report[16..21].copy_from_slice(b"CBTN\x04");
                     if firmware == Firmware::RgbZones {
                         report[0x1c..0x20].copy_from_slice(b"RZ12");
+                        if (sim.finalized < 2 && sim.initial_line_in)
+                            || (sim.finalized >= 2 && sim.return_line_in)
+                        {
+                            report[0x20..0x24].copy_from_slice(b"LIN1");
+                        }
                     }
                     report
                 }
@@ -421,14 +430,14 @@ fn local_zones_preparation_rejects_an_unverified_source() {
 fn installs_zones_from_regular_rgb15_and_verifies_the_extended_profile() {
     let (package, device, mut mock) = fixture(Target::RgbZones);
     let result = flash(&mut mock, &device, &package, |_| {}).unwrap();
-    assert!(result.supports_zones() && result.buttons);
+    assert!(result.supports_line_in() && result.buttons);
     let sim = mock.0.borrow();
     assert!(sim.feature_set);
     assert_eq!(sim.data_reports, [1808, 6496]);
 }
 
 #[test]
-fn zones_install_needs_rgb15_to_start_and_rz12_after_restart() {
+fn zones_install_needs_a_supported_start_and_line_in_after_restart() {
     let (package, device, mut mock) = fixture(Target::RgbZones);
     mock.0.borrow_mut().initial_firmware = Firmware::Stock;
     let err = flash(&mut mock, &device, &package, |_| {}).unwrap_err();
@@ -445,16 +454,39 @@ fn zones_install_needs_rgb15_to_start_and_rz12_after_restart() {
     assert_eq!(mock.0.borrow().state, State::Idle);
 
     let (package, device, mut mock) = fixture(Target::RgbZones);
-    mock.0.borrow_mut().return_firmware = Firmware::Rgb15;
+    // The previous Zones image also reports RZ12; that alone is not enough.
+    mock.0.borrow_mut().return_line_in = false;
     let err = flash(&mut mock, &device, &package, |_| {}).unwrap_err();
     assert!(err.to_string().contains("verification failed"));
     assert_eq!(mock.0.borrow().finalized, 2);
 }
 
 #[test]
+fn updates_legacy_zones_but_does_not_erase_a_verified_line_in_build() {
+    let (package, device, mut mock) = fixture(Target::RgbZones);
+    mock.0.borrow_mut().initial_firmware = Firmware::RgbZones;
+    assert!(flash(&mut mock, &device, &package, |_| {})
+        .unwrap()
+        .supports_line_in());
+    assert_eq!(mock.0.borrow().finalized, 2);
+
+    let (package, device, mut mock) = fixture(Target::RgbZones);
+    {
+        let mut sim = mock.0.borrow_mut();
+        sim.initial_firmware = Firmware::RgbZones;
+        sim.initial_line_in = true;
+    }
+    assert!(flash(&mut mock, &device, &package, |_| {})
+        .unwrap()
+        .supports_line_in());
+    assert!(!mock.0.borrow().feature_set);
+}
+
+#[test]
 fn restores_rgb15_from_zones_instead_of_reporting_already_up_to_date() {
     let (package, device, mut mock) = fixture(Target::Rgb);
     mock.0.borrow_mut().initial_firmware = Firmware::RgbZones;
+    mock.0.borrow_mut().initial_line_in = true;
     let result = flash(&mut mock, &device, &package, |_| {}).unwrap();
     assert_eq!(result.firmware, Firmware::Rgb15);
     assert!(result.buttons);

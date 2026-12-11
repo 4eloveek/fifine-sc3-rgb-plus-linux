@@ -1,0 +1,33 @@
+#!/usr/bin/python3 -IB
+import os
+import shutil
+import sys
+from pathlib import Path
+
+entry = Path(__file__).absolute()
+app_dir = entry.resolve().parent
+portable = os.environ.pop("SC3_RGB_APPIMAGE_LAUNCHER", None)
+launcher = portable or str(entry)
+
+if portable and sys.argv[1:] == ["--install-desktop"]:
+    if "\n" in launcher or "\r" in launcher:
+        raise SystemExit("The AppImage path cannot contain a line break.")
+    escapes = {"\\": r"\\\\", '"': r'\\"', "`": r"\\`", "$": r"\\$", "%": "%%"}
+    command = '"' + "".join(escapes.get(character, character) for character in launcher) + '"'
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    share = app_dir.parents[1] / "share"
+    desktop = data / "applications/sc3-rgb-plus.desktop"
+    icon = data / "icons/sc3-rgb-plus.png"
+    desktop.parent.mkdir(parents=True, exist_ok=True)
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    template = (share / "applications" / desktop.name).read_text(encoding="utf-8")
+    shutil.copyfile(share / "pixmaps" / icon.name, icon)
+    desktop.write_text(template.replace("Exec=sc3-rgb-plus", f"Exec={command}"), encoding="utf-8")
+    print(desktop)
+    raise SystemExit(0)
+
+sys.path[:0] = [str(app_dir), str(app_dir / "vendor")]
+
+from sc3rgb.app import main
+
+raise SystemExit(main(launcher=launcher))

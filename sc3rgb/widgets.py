@@ -292,6 +292,7 @@ class MixerPreview(QWidget):
 
     def set_light(self, color, brightness, enabled):
         self.selected_zone = None
+        self.zone_levels = ()
         self.intensity = brightness / 100 if enabled else 0
         if color != self.color or not self.tints:
             self.color = QColor(color)
@@ -307,6 +308,16 @@ class MixerPreview(QWidget):
                 self.zone_colors[index] = color
                 self.zone_tints[index] = self.tinted(color, self.tiles[index][1])
         self.update()
+
+    def set_zone_frame(self, colors):
+        # Rust frames already include brightness. Put it in the glow opacity
+        # so dim animated LEDs reveal the underlying dark mixer photo.
+        hues, levels = [], []
+        for rgb in colors:
+            peak = max(rgb)
+            hues.append([round(channel * 255 / peak) for channel in rgb] if peak else rgb)
+            levels.append(peak * 100 / 255)
+        self.set_zone_lights(hues, levels, True, None)
 
     def image_rect(self):
         scale = min(self.width() / MIXER_ART.width(), self.height() / MIXER_ART.height())
@@ -392,10 +403,10 @@ class MixerPreview(QWidget):
         painter.translate(rect.x(), rect.y())
         painter.scale(rect.width() / MIXER_ART.width(), rect.height() / MIXER_ART.height())
         painter.drawImage(MIXER_ART, self.base)
-        if self.selected_zone is None:
-            self.draw_tints(painter, MIXER_ART, self.tints, self.intensity)
-        else:
+        if self.zone_levels:
             self.draw_zones(painter)
+        else:
+            self.draw_tints(painter, MIXER_ART, self.tints, self.intensity)
         painter.setOpacity(1.0)
         if self.hovered_zone is not None and self.hovered_zone != self.selected_zone:
             self.draw_outline(painter, self.hovered_zone, False)

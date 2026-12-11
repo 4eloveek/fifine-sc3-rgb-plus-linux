@@ -1,0 +1,27 @@
+# Build the local source archive and fill in its checksum via packaging/build-arch.sh.
+pkgname=sc3-rgb-plus
+pkgver=0.3.1
+pkgrel=1
+pkgdesc='FIFINE SC3 RGB+ mixer controller'
+arch=('x86_64')
+url='https://github.com/4eloveek/fifine-sc3-rgb-plus-linux'
+license=('MIT')
+depends=('python>=3.10' 'pyside6>=6.6' 'curl' 'ca-certificates' 'glib2' 'systemd' 'glibc' 'gcc-libs')
+makedepends=('cargo' 'desktop-file-utils')
+optdepends=('qt6-wayland: Wayland support' 'noto-fonts: fonts used by the GUI')
+options=('!debug' '!lto')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$pkgname-$pkgver"
+    CARGO_TARGET_DIR=target cargo build --locked --release --bin sc3-rgb-backend
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    sh packaging/stage.sh "$pkgdir" target/release/sc3-rgb-backend
+    desktop-file-validate "$pkgdir/usr/share/applications/$pkgname.desktop"
+    install -D -m644 udev/70-fifine-sc3-rgb.rules "$pkgdir/usr/lib/udev/rules.d/70-fifine-sc3-rgb.rules"
+    install -D -m644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

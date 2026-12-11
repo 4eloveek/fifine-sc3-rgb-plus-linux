@@ -10,7 +10,7 @@ use rusb::{
     Context, DeviceHandle, Direction, GlobalContext, Recipient, RequestType, TransferType,
     UsbContext,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read},
@@ -110,11 +110,22 @@ pub enum Firmware {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum LineInRoute {
+    #[default]
+    Both = 0,
+    Headphones = 1,
+    UsbMic = 2,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Profile {
     pub firmware: Firmware,
     pub cbtn: u8,
     pub buttons: bool,
+    pub line_in_route: Option<LineInRoute>,
 }
 
 impl Profile {
@@ -131,6 +142,10 @@ impl Profile {
 
     pub fn supports_zones(&self) -> bool {
         self.firmware == Firmware::RgbZones && self.current()
+    }
+
+    pub fn supports_line_in(&self) -> bool {
+        self.supports_zones() && self.line_in_route.is_some()
     }
 }
 
@@ -412,6 +427,21 @@ fn query(
     Ok(None)
 }
 
+fn line_in_reply(reply: &[u8]) -> Option<LineInRoute> {
+    if !reply.starts_with(b"SC3R\x11\x15\x01\x00")
+        || reply.get(0x10..0x15) != Some(b"CBTN\x04")
+        || reply.get(0x1c..0x24) != Some(b"RZ12LIN1")
+    {
+        return None;
+    }
+    match *reply.get(0x24)? {
+        0 => Some(LineInRoute::Both),
+        1 => Some(LineInRoute::Headphones),
+        2 => Some(LineInRoute::UsbMic),
+        _ => None,
+    }
+}
+
 pub fn probe(connection: &mut dyn Reports, event_descriptor: bool) -> Result<Profile> {
     if query(connection, b"\xa5\x5a\x00\x00\x16", |r| {
         is_padded(r, VERSION_REPLY)
@@ -425,6 +455,7 @@ pub fn probe(connection: &mut dyn Reports, event_descriptor: bool) -> Result<Pro
     let rgb = query(connection, b"\xa5\x5a\xfc\x01\x02\x16", |r| {
         r.starts_with(b"SC3R")
     })?;
+    let line_in_route = rgb.as_deref().and_then(line_in_reply);
     let (firmware, cbtn) = if let Some(reply) = rgb {
         let kind = match reply.get(..8) {
             Some(b"SC3R\x11\x14\x01\x00") => Firmware::Rgb14,
@@ -454,9 +485,27 @@ pub fn probe(connection: &mut dyn Reports, event_descriptor: bool) -> Result<Pro
         firmware,
         cbtn,
         buttons: false,
+        line_in_route,
     };
     profile.buttons = profile.current() && event_descriptor;
     Ok(profile)
+}
+
+pub(crate) fn set_line_in_route(connection: &mut dyn Reports, route: LineInRoute) -> Result<()> {
+    connection.output(
+        &padded(&[0xa5, 0x5a, 0xfc, 2, 6, route as u8, 0x16]),
+        CONTROL_TIMEOUT,
+    )?;
+    // A successful write only acknowledges USB delivery, not the audio route.
+    thread::sleep(Duration::from_millis(10));
+    if query(connection, b"\xa5\x5a\xfc\x01\x02\x16", |reply| {
+        line_in_reply(reply) == Some(route)
+    })?
+    .is_none()
+    {
+        return Err(error("SC3 did not confirm the Line In route"));
+    }
+    Ok(())
 }
 
 pub fn write_color(connection: &mut dyn Reports, [r, g, b]: [u8; 3]) -> Result<()> {
@@ -973,5 +1022,53 @@ mod tests {
         };
         verify_shortcut_mode(&mut on).unwrap();
         assert_eq!(on.queries, 1);
+    }
+
+    #[test]
+    fn line_in_requires_readback_of_the_requested_mode() {
+        struct Link {
+            apply: bool,
+            sets: u8,
+            queries: u8,
+        }
+        impl Reports for Link {
+            fn output(&mut self, report: &[u8; 256], _: Duration) -> Result<()> {
+                match &report[..7] {
+                    b"\xa5\x5a\xfc\x02\x06\x02\x16" => self.sets += 1,
+                    b"\xa5\x5a\xfc\x01\x02\x16\0" => self.queries += 1,
+                    other => panic!("unexpected Line In request: {other:?}"),
+                }
+                Ok(())
+            }
+            fn input(&mut self, _: Duration) -> Result<Vec<u8>> {
+                assert_eq!(self.sets, 1);
+                let mut reply = padded(b"SC3R\x11\x15\x01\x00");
+                reply[0x10..0x15].copy_from_slice(b"CBTN\x04");
+                reply[0x1c..0x24].copy_from_slice(b"RZ12LIN1");
+                // The first GET_REPORT can still contain the previous route.
+                if self.apply && self.queries > 1 {
+                    reply[0x24] = 2;
+                }
+                Ok(reply.to_vec())
+            }
+            fn set_feature(&mut self, _: &[u8; 8]) -> Result<()> {
+                panic!("unexpected feature report")
+            }
+            fn get_feature(&mut self) -> Result<Vec<u8>> {
+                panic!("unexpected feature report")
+            }
+        }
+        for apply in [true, false] {
+            let mut link = Link {
+                apply,
+                sets: 0,
+                queries: 0,
+            };
+            assert_eq!(
+                set_line_in_route(&mut link, LineInRoute::UsbMic).is_ok(),
+                apply
+            );
+            assert_eq!(link.queries, if apply { 2 } else { 3 });
+        }
     }
 }

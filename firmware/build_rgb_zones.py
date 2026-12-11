@@ -14,16 +14,23 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 SOURCE_SHA = "02dacd0f2692e4ea064647378718047ded3c197081b53a26a95a0e8bdf6f9acf"
 PLAIN_SHA = "1cdcb7080bb5489ab12fcbd090b6533dacdc1abc5c807683dc3f870a8f8f1518"
-HOST_SHA = "2f777341f03f326dd581183d6f7c68ba92f1e978fdf4963be11c2e9f694e4acc"
-HOST_ADDRESS = 0x11E66
-HOST_SIZE = 190
 ROM_LED_INIT = 0x133E48
 APPLICATION_START = 1551 + 0x10000
 APPLICATION_LEN = 0x124418
+REGIONS = {
+    ".zone_code": (0x11E66, 190, "2f777341f03f326dd581183d6f7c68ba92f1e978fdf4963be11c2e9f694e4acc"),
+    ".line_code": (0x113B6, 186, "57d01cdbfa187c85d34b5560097609d3d9023bf74417822cc4c37ddb8e37e688"),
+    ".line_audio": (0x1C2A2, 60, "9e6741a131ecff4e0e3d09660cf1a17416a75f8e2ccc32c4c6e6866e75ba7608"),
+    ".line_dac": (0x1CAD2, 54, "926abc0e9eef3415ab2f9f36653aedd20793e0bc3110ec3e286b50be9b71396f"),
+}
 HOOKS = {
     ".hook_usb": (0x1EC74, bytes.fromhex("5a 18 04 12")),
     ".hook_init": (0x2EADA, bytes.fromhex("49 ff ff a9")),
     ".hook_frame": (0x2EC7C, bytes.fromhex("49 ff 80 23")),
+    ".hook_audio_start": (0x1C218, bytes.fromhex("4f c2 01 87")),
+    ".hook_line_gain": (0x1C302, bytes.fromhex("3e 0f 9e f4")),
+    ".hook_dac_mix": (0x1CB08, bytes.fromhex("3e 0f 96 24")),
+    ".hook_usb_mix": (0x1CE3C, bytes.fromhex("3e 0f 9f 24")),
 }
 
 
@@ -44,7 +51,7 @@ def assemble(assembler: str, linker: str, objcopy: str) -> dict[str, bytes]:
             check=True,
         )
         sections = {}
-        for name in (".zone_code", *HOOKS):
+        for name in (*REGIONS, *HOOKS):
             out = temp / f"{name}.bin"
             subprocess.run([objcopy, "-O", "binary", "-j", name, elf, out], check=True)
             sections[name] = out.read_bytes()
@@ -54,14 +61,16 @@ def assemble(assembler: str, linker: str, objcopy: str) -> dict[str, bytes]:
 def patches(plain: bytes, sections: dict[str, bytes]) -> dict[int, bytes]:
     if sha256(plain) != PLAIN_SHA:
         raise ValueError("Decoded RGB+ 1.5 code does not match the reference")
-    zone_code = sections[".zone_code"]
-    if not 2 <= len(zone_code) <= HOST_SIZE or len(zone_code) % 2:
-        raise ValueError("Zone code exceeds the reserved routine or is not aligned")
-    if sha256(plain[HOST_ADDRESS : HOST_ADDRESS + HOST_SIZE]) != HOST_SHA:
-        raise ValueError("The reserved routine does not match the reference")
     if plain[ROM_LED_INIT : ROM_LED_INIT + 36] != b"\x01" * 36:
         raise ValueError("Original LED current table does not match the reference")
-    edits = {HOST_ADDRESS: zone_code}
+    edits = {}
+    for name, (address, size, digest) in REGIONS.items():
+        data = sections[name]
+        if not 2 <= len(data) <= size or len(data) % 2:
+            raise ValueError(f"Code at {address:#x} exceeds its reserved block or is not aligned")
+        if sha256(plain[address : address + size]) != digest:
+            raise ValueError(f"Reserved block at {address:#x} does not match the reference")
+        edits[address] = data
     for name, (address, expected) in HOOKS.items():
         if plain[address : address + len(expected)] != expected or len(sections[name]) != len(expected):
             raise ValueError(f"Unexpected code or replacement size at {address:#x}")
