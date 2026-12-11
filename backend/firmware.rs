@@ -18,6 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "rgb_zones_patch.rs"]
+mod zones_patch;
+
 #[cfg(test)]
 #[path = "firmware_tests.rs"]
 mod tests;
@@ -127,11 +130,14 @@ impl Package {
             data
         } else {
             let url = match target {
-                Target::Rgb => RGB_URL,
-                Target::RgbZones => return Err(error("Choose the local RGB Zones .MVA image")),
+                Target::Rgb | Target::RgbZones => RGB_URL,
                 Target::Stock => STOCK_URL,
             };
-            download(url, MAX_DOWNLOAD)?
+            let source = download(url, MAX_DOWNLOAD)?;
+            if matches!(target, Target::RgbZones) {
+                return Self::prepare_zones(source);
+            }
+            source
         };
         if raw.len() > MAX_DOWNLOAD {
             return Err(error("Firmware download exceeded the expected size"));
@@ -142,6 +148,23 @@ impl Package {
             raw
         };
         Self::validate(target, data)
+    }
+
+    fn prepare_zones(source: Vec<u8>) -> Result<Self> {
+        let mut base = Self::validate(Target::Rgb, source)?;
+        let code = &mut base.data[base.code_start..base.code_start + CODE_LEN];
+        for &(offset, delta) in zones_patch::CODE_XOR {
+            let bytes = code
+                .get_mut(offset..offset + delta.len())
+                .ok_or_else(|| error("Invalid RGB Zones patch range"))?;
+            for (byte, mask) in bytes.iter_mut().zip(delta) {
+                *byte ^= mask;
+            }
+        }
+        let end = MVA_LEN - 4;
+        let crc = Crc::<u16>::new(&CRC_16_XMODEM).checksum(&base.data[..end]);
+        base.data[end..end + 2].copy_from_slice(&crc.to_le_bytes());
+        Self::validate(Target::RgbZones, base.data)
     }
 
     fn unzip(target: Target, raw: Vec<u8>) -> Result<Vec<u8>> {

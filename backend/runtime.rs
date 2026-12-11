@@ -916,7 +916,12 @@ impl Runtime {
                 "The connected SC3 is not eligible for this operation",
             ));
         }
-        send(json!({"type":"progress","percent":0,"detail":"Validating the firmware package"}));
+        let detail = if matches!(target, Target::RgbZones) && path.is_none() {
+            "Preparing RGB Zones from verified RGB+ 1.5"
+        } else {
+            "Validating the firmware package"
+        };
+        send(json!({"type":"progress","percent":0,"detail":detail}));
         let package = Package::open(target, path.as_deref())?;
         send(json!({"type":"prepared","summary":package.summary(),"target":target.label()}));
         self.prepared = Some((device, package));

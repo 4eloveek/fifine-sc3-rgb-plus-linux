@@ -43,8 +43,8 @@ The same commands are available in **Settings → Troubleshooting → USB access
 
 ## Firmware
 
-- **Settings → Updates → Update Firmware** downloads regular RGB+ 1.5 with CBTN v4 from upstream. **Choose Firmware File…** lets you select a local copy. The app checks the file before asking to write it.
-- The [experimental RGB Zones image](docs/rgb-zones.md) can be built locally from the upstream RGB+ 1.5 image using `firmware/build_rgb_zones.py`. Use **Choose RGB Zones File…** to select it, **Identify RGB Zones…** to test the panel, or **Restore RGB+ 1.5** to return to the regular version.
+- [RGB Zones](docs/rgb-zones.md) is the recommended firmware. On a mixer running regular RGB+ 1.5 with CBTN v4, select **Settings → Updates → Install RGB Zones**. The app downloads the verified upstream image, applies the patch locally, and then asks for confirmation. **Choose RGB Zones File…** accepts the same image built separately.
+- If the mixer is running Stock V22 or RGB+ 1.4, first use **Update Firmware** to install regular RGB+ 1.5. With RGB Zones installed, use **Identify RGB Zones…** to test the panel or **Restore RGB+ 1.5** to return to the regular version.
 - **Settings → Troubleshooting → Restore Original Firmware** restores Stock V22. If an update is interrupted, reconnect the mixer to its original USB port so the app can associate it with FlashBoot. Logs are available under **Firmware Logs**.
 
 Firmware binaries are obtained separately. See [STATUS.md](STATUS.md) for which operations have been checked on physical hardware and which have been simulated.
@@ -55,12 +55,13 @@ Firmware binaries are obtained separately. See [STATUS.md](STATUS.md) for which 
 target/release/sc3-rgb-backend status
 target/release/sc3-rgb-backend probe
 target/release/sc3-rgb-backend verify-image rgb /path/to/firmware.mva
+target/release/sc3-rgb-backend verify-image rgb-zones
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 QT_QPA_PLATFORM=offscreen python3 tests/smoke_gui.py
 ```
 
-`status` reads USB identifiers; `probe` reads the active firmware signature. `verify-image` validates a file without contacting the mixer (`rgb`, `rgb-zones`, or `stock`). Use the event counter in **Custom Buttons** when the app is receiving buttons directly over USB; the passive `watch-buttons` command uses `hidraw`.
+`status` reads USB identifiers; `probe` reads the active firmware signature. `verify-image` validates a file without contacting the mixer (`rgb`, `rgb-zones`, or `stock`). For `rgb-zones` without a path, it prepares the image locally from the upstream download and verifies the result. Use the event counter in **Custom Buttons** when the app is receiving buttons directly over USB; the passive `watch-buttons` command uses `hidraw`.
 
 ## Credits and license
 

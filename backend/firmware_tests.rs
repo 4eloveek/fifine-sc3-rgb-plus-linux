@@ -408,6 +408,16 @@ fn reconnect_alone_does_not_prove_the_update() {
 }
 
 #[test]
+fn local_zones_preparation_rejects_an_unverified_source() {
+    let err = Package::prepare_zones(vec![0; MVA_LEN])
+        .err()
+        .expect("an image with the right size but wrong digest must be rejected");
+    assert!(err
+        .to_string()
+        .contains("SHA-256 does not match RGB+ Firmware 1.5"));
+}
+
+#[test]
 fn installs_zones_from_regular_rgb15_and_verifies_the_extended_profile() {
     let (package, device, mut mock) = fixture(Target::RgbZones);
     let result = flash(&mut mock, &device, &package, |_| {}).unwrap();

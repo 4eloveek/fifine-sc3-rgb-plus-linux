@@ -256,10 +256,37 @@ def main():
         assert "событие USB №4" in window.usb_event_detail.text()
         assert "будет запущено: Sample" in window.launch_detail.text()
 
-        window.begin_firmware("rgb")
+        # Russian firmware/version labels and the longer lighting-off status must
+        # fit beside the mixer preview at the minimum window size.
+        window.light_switch.click()
+        until(lambda: not window.settings["lighting"]["enabled"])
+        sidebar = window.sidebar_scroll
+        sidebar_view = sidebar.viewport()
+        until(lambda: sidebar.widget().width() == sidebar_view.width()
+              and sidebar.horizontalScrollBar().maximum() == 0
+              and window.light_detail.height() >= window.light_detail.heightForWidth(window.light_detail.width()))
+        for widget in (window.mixer, window.light_detail, window.autostart, window.fw_version):
+            left = widget.mapTo(sidebar_view, QPoint()).x()
+            assert 0 <= left and left + widget.width() <= sidebar_view.width()
+        window.light_switch.click()
+        until(lambda: window.settings["lighting"]["enabled"])
+
+        # Simulate the status that the backend reports after booting ordinary RGB+ 1.5.
+        demo_hardware = window.hardware
+        window.hardware = {**demo_hardware, "zones_install": True, "zones_rollback": False, "update": False}
+        window.open_settings(1)
+        window.sync_status()
+        assert window.fw_update.text() == "Установить RGB Zones" and window.fw_update.isEnabled()
+        with patch.object(bridge, "send", wraps=bridge.send) as sent:
+            window.fw_update.click()
+            sent.assert_called_once_with("prepare_firmware", target="rgb_zones", path=None)
         until(lambda: not window.firmware_busy)
         assert "Сначала подключите совместимую FIFINE SC3" in window.firmware_dialog.detail.text()
         window.firmware_dialog.reject()
+        window.hardware = {**demo_hardware, "zones_rollback": True}
+        window.sync_status()
+        assert window.fw_update.text() == "Вернуть RGB+ 1.5"
+        window.hardware = demo_hardware
         window.language_select.setCurrentIndex(window.language_select.findData("en"))
         until(lambda: window.settings["language"] == "en" and window.tabs[0].text() == "Custom Buttons")
         assert window.zone_select.itemText(2) == "RGB + Lower LED" and window.draft == draft
