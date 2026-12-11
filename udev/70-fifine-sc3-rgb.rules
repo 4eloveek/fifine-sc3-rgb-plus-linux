@@ -1,0 +1,5 @@
+# FIFINE SC3 in normal mode; only the logged-in desktop user needs access.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="3142", ATTR{idProduct}=="0c33", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3142", ATTRS{idProduct}=="0c33", TAG+="uaccess"
+# MVsilicon FlashBoot - the app also checks topology and the HID interface.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0000", ATTR{idProduct}=="2244", TAG+="uaccess"

@@ -1,0 +1,24 @@
+[package]
+name = "sc3-rgb-backend"
+version = "0.2.7"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/4eloveek/fifine-sc3-rgb-plus-linux"
+
+[lib]
+path = "backend/lib.rs"
+
+[[bin]]
+name = "sc3-rgb-backend"
+path = "backend/main.rs"
+
+[dependencies]
+crc = "3"
+libc = "0.2"
+rusb = { version = "0.9.4", features = ["vendored"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }

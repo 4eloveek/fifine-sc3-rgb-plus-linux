@@ -1,0 +1,164 @@
+"""Build and verify the experimental SC3 RGB Zones image entirely offline."""
+
+from __future__ import annotations
+
+import argparse
+import binascii
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+HERE = Path(__file__).resolve().parent
+SOURCE_SHA = "02dacd0f2692e4ea064647378718047ded3c197081b53a26a95a0e8bdf6f9acf"
+PLAIN_SHA = "1cdcb7080bb5489ab12fcbd090b6533dacdc1abc5c807683dc3f870a8f8f1518"
+HOST_SHA = "2f777341f03f326dd581183d6f7c68ba92f1e978fdf4963be11c2e9f694e4acc"
+HOST_ADDRESS = 0x11E66
+HOST_SIZE = 190
+ROM_LED_INIT = 0x133E48
+HOOKS = {
+    ".hook_usb": (0x1EC74, bytes.fromhex("5a 18 04 12")),
+    ".hook_init": (0x2EADA, bytes.fromhex("49 ff ff a9")),
+    ".hook_frame": (0x2EC7C, bytes.fromhex("49 ff 80 23")),
+}
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def assemble(assembler: str, linker: str, objcopy: str) -> dict[str, bytes]:
+    with TemporaryDirectory(prefix="sc3-rgb-zones-") as directory:
+        temp = Path(directory)
+        obj, elf = temp / "zones.o", temp / "zones.elf"
+        subprocess.run(
+            [assembler, "-EB", "-march=v3", "-mno-all-relax", "-o", obj, HERE / "rgb_zones.s"],
+            check=True,
+        )
+        subprocess.run(
+            [linker, "-m", "nds32belf", "--no-relax", "-T", HERE / "rgb_zones.ld", "-o", elf, obj],
+            check=True,
+        )
+        sections = {}
+        for name in (".zone_code", *HOOKS):
+            out = temp / f"{name}.bin"
+            subprocess.run([objcopy, "-O", "binary", "-j", name, elf, out], check=True)
+            sections[name] = out.read_bytes()
+    return sections
+
+
+def patches(plain: bytes, sections: dict[str, bytes]) -> dict[int, bytes]:
+    if sha256(plain) != PLAIN_SHA:
+        raise ValueError("Decoded RGB+ 1.5 code does not match the reference")
+    zone_code = sections[".zone_code"]
+    if not 2 <= len(zone_code) <= HOST_SIZE or len(zone_code) % 2:
+        raise ValueError("Zone code exceeds the reserved routine or is not aligned")
+    if sha256(plain[HOST_ADDRESS : HOST_ADDRESS + HOST_SIZE]) != HOST_SHA:
+        raise ValueError("The reserved routine does not match the reference")
+    if plain[ROM_LED_INIT : ROM_LED_INIT + 36] != b"\x01" * 36:
+        raise ValueError("Original LED current table does not match the reference")
+    edits = {HOST_ADDRESS: zone_code}
+    for name, (address, expected) in HOOKS.items():
+        if plain[address : address + len(expected)] != expected or len(sections[name]) != len(expected):
+            raise ValueError(f"Unexpected code or replacement size at {address:#x}")
+        edits[address] = sections[name]
+    return edits
+
+
+def verify_changed_words(before: bytes, after: bytes, edits: dict[int, bytes]) -> None:
+    cursor = 4  # the encrypted code record starts with the four-byte load address
+    if before[:cursor] != after[:cursor] or len(before) != len(after):
+        raise ValueError("The code record's load address or size changed")
+    for address, replacement in sorted(edits.items()):
+        start = 4 + (address & ~3)
+        end = 4 + ((address + len(replacement) + 3) & ~3)
+        if start < cursor or before[cursor:start] != after[cursor:start]:
+            raise ValueError("Unexpected change outside the patched code words")
+        cursor = end
+    if before[cursor:] != after[cursor:]:
+        raise ValueError("Unexpected change after the patched code words")
+
+
+def build(args: argparse.Namespace) -> tuple[bytes, bytes]:
+    raw = args.source.read_bytes()
+    if len(raw) != 1_726_821 or sha256(raw) != SOURCE_SHA:
+        raise ValueError("Input must be the exact RGB+ 1.5 CBTN v4 image from v2.5.2 (SHA-256 mismatch)")
+
+    # Use the public SC3 V22 tool and per-address labels from dank0i/sc3.
+    study = args.study.resolve()
+    label_path = study / "decrypt/labels/sc3_v22.labels.gz"
+    if not label_path.is_file():
+        raise ValueError("--study must point to a checkout of dank0i/sc3")
+    sys.path.insert(0, str(study))
+    try:
+        from decrypt import container, image, labels
+    finally:
+        sys.path.remove(str(study))
+
+    mva = container.parse(raw)
+    code = mva.record(container.TYPE_CODE)
+    expected_layout = [(1, 10, 3), (3, 18, 1524), (2, 1547, 1262620), (4, 1264172, 462645)]
+    if (
+        raw[:5] != b"MV\xb1\x58\x04"
+        or raw[-4:] != b"\x45\xfb\0\0"
+        or mva.stored_crc != binascii.crc_hqx(raw[:-4], 0)
+        or code.flash_base != 0
+        or [(r.type, r.file_offset, len(r.payload)) for r in mva.records] != expected_layout
+    ):
+        raise ValueError("Unexpected RGB+ 1.5 container structure")
+
+    table = labels.load(label_path)
+    plain, _ = image.decrypt_code(code.payload, table)
+    edits = patches(plain, assemble(args.assembler, args.linker, args.objcopy))
+    patched = bytearray(plain)
+    for address, data in edits.items():
+        patched[address : address + len(data)] = data
+    encoded = image.encrypt_code(patched, code.payload, table)
+    verify_changed_words(code.payload, encoded, edits)
+
+    result = container.rebuild(mva, {container.TYPE_CODE: encoded})
+    rebuilt = container.parse(result)
+    end = code.file_offset + len(code.payload)
+    if (
+        len(result) != len(raw)
+        or result[:code.file_offset] != raw[:code.file_offset]
+        or result[end:-4] != raw[end:-4]
+        or result[-2:] != b"\0\0"
+        or rebuilt.stored_crc != binascii.crc_hqx(result[:-4], 0)
+    ):
+        raise ValueError("Rebuilt container differs outside the code record and its CRC")
+    decoded, _ = image.decrypt_code(rebuilt.record(container.TYPE_CODE).payload, table)
+    if decoded != patched:
+        raise ValueError("Rebuilt code did not decode back to the expected bytes")
+    return result, decoded
+
+
+def source_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("source", type=Path, help="Published RGB+ 1.5 CBTN v4 .MVA from v2.5.2")
+    parser.add_argument("--study", type=Path, required=True, help="Path to a checkout of dank0i/sc3")
+    parser.add_argument("--assembler", default="nds32le-elf-as")
+    parser.add_argument("--linker", default="nds32le-elf-ld")
+    parser.add_argument("--objcopy", default="nds32le-elf-objcopy")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    source_arguments(parser)
+    parser.add_argument("-o", "--output", type=Path, help="New .MVA file (omit for verification only)")
+    args = parser.parse_args()
+    try:
+        result, _ = build(args)
+        if args.output is not None:
+            with args.output.open("xb") as output:
+                output.write(result)
+    except (OSError, ValueError, ImportError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f"RGB Zones build failed: {exc}\n")
+    print(f"RGB Zones prototype: {len(result)} bytes, SHA-256 {sha256(result)}")
+    if args.output is not None:
+        print(f"Verified image written to {args.output}")
+
+
+if __name__ == "__main__":
+    main()
