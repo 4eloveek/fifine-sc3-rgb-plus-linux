@@ -8,7 +8,7 @@
 
 Name:           sc3-rgb-plus
 Version:        %{sc3_version}
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        FIFINE SC3 RGB+ mixer controller
 License:        MIT
 URL:            https://github.com/4eloveek/fifine-sc3-rgb-plus-linux
@@ -19,7 +19,7 @@ BuildRequires:  gcc
 BuildRequires:  cargo
 BuildRequires:  desktop-file-utils
 %if 0%{?sc3_suse}
-BuildRequires:  python313
+BuildRequires:  python313-base
 Requires:       python313-pyside6 >= 6.6
 Requires:       glib2-tools
 Requires:       udev

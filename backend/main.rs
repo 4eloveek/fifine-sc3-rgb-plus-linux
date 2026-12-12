@@ -1,7 +1,7 @@
 use sc3_rgb_backend::{
     error,
     firmware::{Package, Target},
-    runtime, usb, Result,
+    runtime, trace, usb, Result,
 };
 use serde_json::json;
 use std::{
@@ -40,6 +40,13 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&profile)?);
             Ok(())
         }
+        Some("button-status") => {
+            let device = one_sc3()?;
+            let mut connection = usb::Connection::open(&device)?;
+            let snapshot = usb::button_status(&mut connection)?;
+            println!("{}", serde_json::to_string_pretty(&snapshot)?);
+            Ok(())
+        }
         Some("watch-buttons") => {
             let time = args
                 .get(1)
@@ -67,19 +74,18 @@ fn run(args: &[String]) -> Result<()> {
             let target = match args.get(1).map(String::as_str) {
                 Some("rgb") => Target::Rgb,
                 Some("rgb-zones") => Target::RgbZones,
+                Some("rgb-zones-cbtn") => Target::RgbZonesCbtn,
                 Some("stock") => Target::Stock,
-                _ => {
-                    return Err(error(
-                        "Usage: verify-image <rgb|rgb-zones|stock> [file.mva|file.zip]",
-                    ))
-                }
+                _ => return Err(error(
+                    "Usage: verify-image <rgb|rgb-zones|rgb-zones-cbtn|stock> [file.mva|file.zip]",
+                )),
             };
             let package = Package::open(target, args.get(2).map(Path::new))?;
             println!("{}", package.summary());
             Ok(())
         }
         None | Some("--help" | "-h") => {
-            println!("sc3-rgb-backend {}\n\nserve [--demo] | status | probe | watch-buttons [seconds] | verify-image <rgb|rgb-zones|stock> [file]", env!("CARGO_PKG_VERSION"));
+            println!("sc3-rgb-backend {}\n\nserve [--demo] | status | probe | button-status | watch-buttons [seconds] | verify-image <rgb|rgb-zones|rgb-zones-cbtn|stock> [file]", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         _ => Err(error("Unknown command. Use --help.")),
@@ -87,6 +93,13 @@ fn run(args: &[String]) -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    trace::record("process.start", || {
+        json!({
+            "executable": env::current_exe().ok(), "args": env::args().collect::<Vec<_>>(),
+            "version": env!("CARGO_PKG_VERSION"), "arch": env::consts::ARCH,
+            "abi": if cfg!(target_env = "msvc") { "msvc" } else { "gnu" },
+        })
+    });
     match run(&env::args().skip(1).collect::<Vec<_>>()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

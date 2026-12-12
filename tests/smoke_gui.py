@@ -15,9 +15,9 @@ else:
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QColorDialog, QInputDialog, QPushButton
+from PySide6.QtWidgets import QApplication, QColorDialog, QFileDialog, QInputDialog, QPushButton
 
-from sc3rgb.app import ASSETS, SPEED_INDEX, Bridge, Window, backend_path
+from sc3rgb.app import ASSETS, BACKEND_NAME, SPEED_INDEX, Bridge, Window, backend_path
 
 
 def until(predicate):
@@ -103,7 +103,7 @@ def main():
     executable = backend_path()
     assert executable, "Build the Rust backend first"
     if installed:
-        assert Path(executable) == installed / "sc3-rgb-backend"
+        assert Path(executable) == installed / BACKEND_NAME
         assert ASSETS == installed / "sc3rgb/assets"
         for name in ("fifine_sc3_rgb_plus", "sc3_mixer_base", "sc3_rgb_mask", "sc3_rgb_glow_mask"):
             assert not QPixmap(str(ASSETS / f"{name}.png")).isNull(), f"Missing image: {name}"
@@ -151,10 +151,20 @@ def main():
         until(lambda: window.usb_event_detail.text() == "CUSTOM A · USB event #2")
         tests[0].click()
         until(lambda: window.usb_event_detail.text() == "CUSTOM A · USB event #3")
+        diagnostics = []
+        bridge.event.connect(lambda event: diagnostics.append(event)
+                             if event["type"] == "button_diagnostic" else None)
+        for check in range(2):
+            window.check_button_input.click()
+            until(lambda: len(diagnostics) == check + 1)
+            assert diagnostics[-1] == {"type": "button_diagnostic", "counter": 6,
+                                       "button": None, "enabled": True, "received": 6}
+            assert window.usb_event_detail.text() == "CUSTOM A · USB event #3"
+        assert "App USB events: 6" in window.button_diagnostic.text()
         window.shortcuts.click()
         until(lambda: not window.hardware.get("shortcuts_active"))
         assert "Original" in window.shortcut_detail.text()
-        bridge.send("set_action", button="A", action={"name": "Sample", "path": "/usr/bin/true"})
+        bridge.send("set_action", button="A", action={"name": "Sample", "path": str(Path(sys.executable).resolve())})
         until(window.app_tests["A"].isEnabled)
         window.app_tests["A"].click()
         until(lambda: window.launch_detail.text() == "CUSTOM A · Demo · would launch Sample")
@@ -294,7 +304,12 @@ def main():
         assert window.mixer.mapToGlobal(QPoint(0, window.mixer.height())).y() <= window.mixer_hint.mapToGlobal(QPoint()).y()
         viewport = window.lighting_scroll.viewport()
         slider_bottom = viewport.mapFromGlobal(window.brightness.mapToGlobal(window.brightness.rect().bottomRight()))
-        assert viewport.rect().contains(slider_bottom)
+        assert viewport.rect().contains(slider_bottom), (
+            viewport.rect(), slider_bottom, window.size(), window.font().toString(),
+            [(type(item.widget()).__name__, item.widget().size(), item.widget().minimumSizeHint())
+             for item in (window.lighting_controls.itemAt(i) for i in range(window.lighting_controls.count()))
+             if item.widget() and item.widget().isVisible()],
+        )
         click_mixer(window.mixer, BUTTON_CENTERS[0])
         assert window.zone_select.currentText() == "CUSTOM B" and window.brightness.value() == 100
 
@@ -316,6 +331,8 @@ def main():
         assert "имитация USB" in window.health.text()
         assert "событие USB №4" in window.usb_event_detail.text()
         assert "будет запущено: Sample" in window.launch_detail.text()
+        assert window.check_button_input.text() == "Проверить события кнопок"
+        assert "Событий USB в приложении: 6" in window.button_diagnostic.text()
 
         # Russian firmware/version labels and the longer lighting-off status must
         # fit beside the mixer preview at the minimum window size.
@@ -349,7 +366,7 @@ def main():
 
         # Simulate the status that the backend reports after booting ordinary RGB+ 1.5.
         demo_hardware = window.hardware
-        legacy_profile = {**demo_hardware["profile"], "line_in_route": None}
+        legacy_profile = {**demo_hardware["profile"], "line_in_route": None, "interrupt_toggle_fixed": False}
         window.hardware = {**demo_hardware, "profile": legacy_profile, "line_in_available": False,
                            "zones_install": True, "zones_rollback": True}
         window.sync_status()
@@ -371,6 +388,26 @@ def main():
         window.hardware = {**demo_hardware, "zones_rollback": True}
         window.sync_status()
         assert window.fw_update.text() == "Вернуть RGB+ 1.5"
+        window.hardware = {**demo_hardware, "profile": {**demo_hardware["profile"], "interrupt_toggle_fixed": False},
+                           "cbtn_repair": True, "cbtn_rollback": False}
+        window.open_settings(2)
+        window.sync_status()
+        assert window.cbtn_repair_file.isEnabled() and not window.cbtn_rollback.isVisible()
+        with patch.object(QFileDialog, "getOpenFileName", return_value=("candidate.mva", "")), \
+                patch.object(bridge, "send", wraps=bridge.send) as sent:
+            window.cbtn_repair_file.click()
+            sent.assert_called_once_with("prepare_firmware", target="rgb_zones_cbtn", path="candidate.mva")
+        until(lambda: not window.firmware_busy)
+        window.firmware_dialog.reject()
+        window.hardware = {**demo_hardware, "cbtn_repair": False, "cbtn_rollback": True}
+        window.sync_status()
+        assert not window.cbtn_repair_file.isEnabled() and window.cbtn_rollback.isVisible()
+        assert "LIN2" in window.fw_version.text()
+        with patch.object(bridge, "send", wraps=bridge.send) as sent:
+            window.cbtn_rollback.click()
+            sent.assert_called_once_with("prepare_firmware", target="rgb_zones", path=None)
+        until(lambda: not window.firmware_busy)
+        window.firmware_dialog.reject()
         window.hardware = demo_hardware
         window.language_select.setCurrentIndex(window.language_select.findData("en"))
         until(lambda: window.settings["language"] == "en" and window.tabs[0].text() == "Custom Buttons")

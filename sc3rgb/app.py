@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import hashlib
 import json
 import os
 import shlex
@@ -16,7 +17,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap, QRegularExpressionValidator
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QColorDialog, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
+    QApplication, QButtonGroup, QColorDialog, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
     QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QScrollArea, QSizeGrip,
     QSizePolicy, QSlider, QStackedWidget, QSystemTrayIcon, QToolButton,
     QVBoxLayout, QWidget,
@@ -29,6 +30,8 @@ from .widgets import ASSETS, ZONE_NAMES, ColorWheel, FirmwareDialog, MixerPrevie
 NAME = "FIFINE SC3 RGB+"
 PROJECT_URL = "https://github.com/4eloveek/fifine-sc3-rgb-plus-linux"
 PROJECT = Path(__file__).resolve().parents[1]
+WINDOWS = sys.platform == "win32"
+BACKEND_NAME = "sc3-rgb-backend.exe" if WINDOWS else "sc3-rgb-backend"
 EFFECTS = (("static", "Static"), ("breathing", "Breathing"), ("rainbow", "Rainbow"),
            ("pulse", "Pulse"), ("color_cycle", "Color Cycle"))
 MORE_ANIMATED_EFFECTS = (("two_tone_fade", "Two-tone Fade"), ("two_tone_switch", "Two-tone Switch"),
@@ -111,16 +114,39 @@ QMenu, QListWidget { background: #131313; border: 1px solid #333333; }
 QMenu::item { padding: 7px 20px; }
 QMenu::item:selected, QListWidget::item:selected { background: #30251a; }
 """
+if WINDOWS:
+    THEME = THEME.replace("'Noto Sans'", "'Segoe UI'")
 
 
 def backend_path():
     if os.environ.get("SC3_RGB_BACKEND"):
         return os.environ["SC3_RGB_BACKEND"]
-    for directory in (PROJECT, PROJECT / "target/release", PROJECT / "target/debug"):
-        path = directory / "sc3-rgb-backend"
+    directories = [PROJECT, PROJECT / "target/release", PROJECT / "target/debug"]
+    if getattr(sys, "frozen", False):
+        directories.insert(0, Path(sys.executable).resolve().parent)
+    for directory in directories:
+        path = directory / BACKEND_NAME
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
-    return shutil.which("sc3-rgb-backend")
+    return shutil.which(BACKEND_NAME)
+
+
+def config_home():
+    if WINDOWS:
+        return Path(os.environ.get("APPDATA", Path.home() / "AppData/Roaming"))
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+
+
+def windows_shortcuts():
+    roots = [config_home() / "Microsoft/Windows/Start Menu/Programs",
+             Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "Microsoft/Windows/Start Menu/Programs",
+             Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation))]
+    seen = set()
+    for root in roots:
+        for path in root.rglob("*"):
+            if path.suffix.lower() == ".lnk" and path.is_file() and str(path).casefold() not in seen:
+                seen.add(str(path).casefold())
+                yield path
 
 
 class Bridge(QObject):
@@ -210,7 +236,7 @@ def choose_action(parent, pad):
     paths = (base / "applications" for base in [local, *(Path(x) for x in data_dirs if x),
              Path("/var/lib/flatpak/exports/share"), Path.home() / ".local/share/flatpak/exports/share"])
     seen = set()
-    for root in paths:
+    for root in (() if WINDOWS else paths):
         for path in root.glob("*.desktop"):
             if path.name in seen or not path.is_file():
                 continue
@@ -227,6 +253,12 @@ def choose_action(parent, pad):
             item.setToolTip(str(path))
             apps.addItem(item)
             seen.add(path.name)
+    if WINDOWS:
+        for path in windows_shortcuts():
+            item = QListWidgetItem(path.stem)
+            item.setData(Qt.ItemDataRole.UserRole, str(path.absolute()))
+            item.setToolTip(str(path))
+            apps.addItem(item)
     apps.sortItems()
     chosen = []
 
@@ -237,8 +269,8 @@ def choose_action(parent, pad):
             dialog.accept()
 
     def browse():
-        file, _ = QFileDialog.getOpenFileName(dialog, tr("Choose Linux app or executable"), str(Path.home()),
-                                            tr("All files (*);;Desktop entries (*.desktop)"),
+        file, _ = QFileDialog.getOpenFileName(dialog, tr("Choose Windows app or shortcut" if WINDOWS else "Choose Linux app or executable"), str(Path.home()),
+                                            tr("Applications and shortcuts (*.exe *.lnk)" if WINDOWS else "All files (*);;Desktop entries (*.desktop)"),
                                             options=QFileDialog.Option.DontUseNativeDialog)
         if file:
             path = Path(file)
@@ -416,10 +448,10 @@ class Window(QMainWindow):
         auto = QHBoxLayout()
         description = QVBoxLayout()
         description.setSpacing(3)
-        description.addWidget(side_label("Start with Linux"))
+        description.addWidget(side_label("Start with Windows" if WINDOWS else "Start with Linux"))
         description.addWidget(side_label("Restore RGB state at login", "muted"))
         auto.addLayout(description, 1)
-        self.autostart = Toggle("Start with Linux")
+        self.autostart = Toggle("Start with Windows" if WINDOWS else "Start with Linux")
         self.autostart.toggled.connect(self.set_autostart)
         auto.addWidget(self.autostart)
         box.addLayout(auto)
@@ -460,6 +492,8 @@ class Window(QMainWindow):
         zone_row = QHBoxLayout()
         zone_row.addWidget(label("RGB zone", "section"))
         self.zone_select = QComboBox()
+        self.zone_select.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.zone_select.setMinimumContentsLength(8)
         localize(self.zone_select, "accessibleName", "RGB zone")
         self.zone_select.addItems([tr(name) for name in ZONE_NAMES])
         self.zone_select.setCurrentIndex(PRIMARY_ZONE)
@@ -467,6 +501,7 @@ class Window(QMainWindow):
         zone_row.addWidget(self.zone_select, 1)
         zone_controls.addLayout(zone_row)
         self.zone_hint = label("", "secondary", wrap=True)
+        self.zone_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         zone_controls.addWidget(self.zone_hint)
         controls.addWidget(self.zone_panel)
 
@@ -535,16 +570,19 @@ class Window(QMainWindow):
         self.more_effects.setMenu(effects_menu)
         effects_heading.addWidget(self.more_effects)
         controls.addLayout(effects_heading)
-        effects = QHBoxLayout()
+        effects = QGridLayout() if WINDOWS else QHBoxLayout()
         self.effect_buttons = {}
         self.effect_group = QButtonGroup(panel)
-        for code, name in EFFECTS:
+        for index, (code, name) in enumerate(EFFECTS):
             control = button(name, name="effect", height=34)
             control.setCheckable(True)
             control.clicked.connect(lambda checked, code=code: self.effect_changed(code))
             self.effect_group.addButton(control)
             self.effect_buttons[code] = control
-            effects.addWidget(control, 1)
+            if WINDOWS:
+                effects.addWidget(control, index // 3, index % 3)
+            else:
+                effects.addWidget(control, 1)
         controls.addLayout(effects)
         self.speed_panel = QWidget()
         speed = QVBoxLayout(self.speed_panel)
@@ -732,6 +770,15 @@ class Window(QMainWindow):
             status.setTextFormat(Qt.TextFormat.PlainText)
             status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             layout.addWidget(status)
+        self.check_button_input = button("Check Button Input", name="compact", height=34,
+                                         action=lambda: self.bridge.send("check_button_input"))
+        localize(self.check_button_input, "toolTip",
+                 "Read the mixer release counter once. This does not launch an app.")
+        layout.addWidget(self.check_button_input, 0, Qt.AlignmentFlag.AlignLeft)
+        self.button_diagnostic = label("", "secondary", wrap=True)
+        self.button_diagnostic.setTextFormat(Qt.TextFormat.PlainText)
+        self.button_diagnostic.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.button_diagnostic)
         layout.addStretch(1)
         return panel
 
@@ -743,7 +790,7 @@ class Window(QMainWindow):
         area.setContentsMargins(16, 12, 16, 12)
         line = QHBoxLayout()
         app_version = label("", "section")
-        localize(app_version, "text", "Current: {version} · Linux", version=__version__)
+        localize(app_version, "text", "Current: {version} · Windows" if WINDOWS else "Current: {version} · Linux", version=__version__)
         line.addWidget(app_version, 1)
         self.update_detail = label("Not checked", "secondary", wrap=True)
         self.update_detail.setTextFormat(Qt.TextFormat.PlainText)
@@ -814,7 +861,7 @@ class Window(QMainWindow):
         return panel
 
     def troubleshooting(self):
-        panel, layout = self.page_card("Troubleshooting", "Repair, recovery and Linux USB access for your FIFINE SC3.")
+        panel, layout = self.page_card("Troubleshooting", "Repair, recovery and Windows HID access for your FIFINE SC3." if WINDOWS else "Repair, recovery and Linux USB access for your FIFINE SC3.")
         restore = card("subcard")
         area = QVBoxLayout(restore)
         area.setContentsMargins(16, 12, 16, 12)
@@ -832,14 +879,27 @@ class Window(QMainWindow):
         box = QVBoxLayout(access)
         box.setContentsMargins(16, 12, 16, 12)
         box.addWidget(label("USB access", "section"))
-        box.addWidget(label("After installing the udev rule, unplug and reconnect the mixer.", "secondary", wrap=True))
+        box.addWidget(label("SC3 uses the built-in Windows HID driver. Close other mixer software before connecting." if WINDOWS else "After installing the udev rule, unplug and reconnect the mixer.", "secondary", wrap=True))
         commands = QHBoxLayout()
-        commands.addWidget(button("Copy USB Setup Commands", action=self.copy_udev))
+        if not WINDOWS:
+            commands.addWidget(button("Copy USB Setup Commands", action=self.copy_udev))
         commands.addWidget(button("Reconnect", action=self.reconnect))
         commands.addWidget(button("Firmware Logs", action=self.open_logs))
         commands.addStretch(1)
         box.addLayout(commands)
         layout.addWidget(access)
+        repair = card("subcard")
+        repair_layout = QVBoxLayout(repair)
+        repair_layout.setContentsMargins(16, 12, 16, 12)
+        repair_layout.addWidget(label("Experimental CUSTOM button repair", "section"))
+        repair_layout.addWidget(label("Firmware repair for repeated CUSTOM presses, verified on one Windows 10 SC3. Linux hardware validation is pending.", "secondary", wrap=True))
+        self.cbtn_repair_file = button("Choose CUSTOM Repair File…", action=lambda: self.choose_firmware("rgb_zones_cbtn"))
+        self.cbtn_repair_file.setEnabled(False)
+        repair_layout.addWidget(self.cbtn_repair_file)
+        self.cbtn_rollback = button("Restore RGB Zones (LIN1)", action=lambda: self.begin_firmware("rgb_zones"))
+        self.cbtn_rollback.hide()
+        repair_layout.addWidget(self.cbtn_rollback)
+        layout.addWidget(repair)
         layout.addStretch(1)
         return panel
 
@@ -1301,7 +1361,7 @@ class Window(QMainWindow):
         self.message("USB setup commands copied. Reconnect SC3 after running them.")
 
     def open_logs(self):
-        path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sc3-rgb-plus/logs"
+        path = config_home() / "sc3-rgb-plus/logs"
         if path.is_dir():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         else:
@@ -1330,11 +1390,13 @@ class Window(QMainWindow):
 
     def zones_firmware_action(self):
         profile = self.hardware.get("profile") or {}
+        if profile.get("interrupt_toggle_fixed"):
+            return "Restore RGB Zones (LIN1)"
         return "Update RGB Zones" if profile.get("firmware") == "rgb_zones" else "Install RGB Zones"
 
     def choose_firmware(self, target):
         build_dir = PROJECT / "build"
-        local_zones = target == "rgb_zones"
+        local_zones = target in ("rgb_zones", "rgb_zones_cbtn")
         folder = build_dir if local_zones and build_dir.is_dir() else Path.home()
         types = "RGB Zones image (*.mva *.MVA)" if local_zones else "Firmware (*.mva *.MVA *.zip)"
         path, _ = QFileDialog.getOpenFileName(self, tr("Select SC3 firmware"), str(folder), tr(types),
@@ -1348,6 +1410,7 @@ class Window(QMainWindow):
         title = {
             "rgb": "Restore RGB+ 1.5" if self.hardware.get("zones_rollback") else "Install RGB+ Firmware",
             "rgb_zones": self.zones_firmware_action(),
+            "rgb_zones_cbtn": "Experimental CUSTOM button repair",
             "stock": "Restore Original Firmware",
         }[target]
         self.firmware_busy = True
@@ -1400,6 +1463,8 @@ class Window(QMainWindow):
                    "rgb_zones": "RGB Zones"}.get(profile.get("firmware"), "—")
         if profile.get("line_in_route") is not None:
             version = "RGB Zones + Line In"
+        if profile.get("interrupt_toggle_fixed"):
+            version = "RGB Zones + Line In · LIN2"
         localize(self.fw_version, "text", "FW: {version}", version=tr(version))
         localize(self.usb_text, "text", "∿  Connected to FIFINE SC3" if connected else "∿  Connect FIFINE SC3")
         self.usb_text.setStyleSheet("color: #45e67c;" if connected else "color: #b0b0b0;")
@@ -1407,10 +1472,13 @@ class Window(QMainWindow):
         localize(self.hid_text, "text", hid)
         supported = profile.get("firmware") in ("rgb15", "rgb_zones") and profile.get("cbtn") == 4
         self.shortcuts.setEnabled(supported)
+        self.check_button_input.setEnabled(supported)
         if self.hardware.get("shortcuts_active"):
             shortcut_status = "Custom A–D application shortcuts are active."
             if self.hardware.get("button_transport") == "direct_usb":
                 shortcut_status += " Direct USB input."
+            elif self.hardware.get("button_transport") == "windows_hid":
+                shortcut_status += " Windows HID input."
         elif self.settings.get("shortcuts") and (problem := self.hardware.get("shortcut_problem")):
             shortcut_status = f"Reconnecting the CUSTOM button stream: {problem}"
         elif supported and self.settings.get("shortcuts"):
@@ -1444,6 +1512,8 @@ class Window(QMainWindow):
             localize_detail(self.fw_help, "text", detail)
         self.restore_button.setEnabled(self.hardware.get("restore", False))
         self.restore_file.setEnabled(self.hardware.get("restore", False))
+        self.cbtn_repair_file.setEnabled(self.hardware.get("cbtn_repair", False))
+        self.cbtn_rollback.setVisible(self.hardware.get("cbtn_rollback", False))
         can_test_zones = bool(self.hardware.get("zone_count"))
         self.zone_test_button.setEnabled(can_test_zones)
         if self.zone_dialog is not None:
@@ -1528,6 +1598,11 @@ class Window(QMainWindow):
             summary = f"CUSTOM {event['button']} · USB event #{event.get('count', 1)}"
             localize_detail(self.usb_event_detail, "text", summary)
             self.message(summary)
+        elif kind == "button_diagnostic":
+            localize(self.button_diagnostic, "text",
+                     "Mixer counter: {counter} · Last button: {button} · App USB events: {received} · Shortcuts: {mode}",
+                     counter=event["counter"], button=event.get("button") or "—",
+                     received=event["received"], mode="ON" if event["enabled"] else "OFF")
         elif kind == "action_result":
             attempt = event["attempt"]
             if attempt >= self.latest_action_attempt:
@@ -1565,7 +1640,11 @@ class Window(QMainWindow):
 
 def open_guard(window):
     runtime = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.RuntimeLocation)
-    name = str(Path(runtime) / "sc3-rgb-plus.sock") if runtime else f"sc3-rgb-plus-{os.getuid()}"
+    if WINDOWS:
+        user = hashlib.sha256(str(config_home()).casefold().encode()).hexdigest()[:24]
+        name = f"sc3-rgb-plus-{user}"
+    else:
+        name = str(Path(runtime) / "sc3-rgb-plus.sock") if runtime else f"sc3-rgb-plus-{os.getuid()}"
     peer = QLocalSocket()
     peer.connectToServer(name)
     if peer.waitForConnected(150):
@@ -1591,8 +1670,10 @@ def open_guard(window):
 
 
 def main(*, launcher=None):
+    if launcher is None and getattr(sys, "frozen", False):
+        launcher = str(Path(sys.executable).resolve())
     parser = argparse.ArgumentParser(prog=Path(launcher).name if launcher else None,
-                                     description="FIFINE SC3 RGB+ for Linux")
+                                     description="FIFINE SC3 RGB+")
     parser.add_argument("--demo", action="store_true", help="Preview with simulated USB; no device access")
     parser.add_argument("--start-hidden", action="store_true", help="Start in the system tray")
     args = parser.parse_args()

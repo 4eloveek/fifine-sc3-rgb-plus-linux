@@ -1,23 +1,28 @@
-# FIFINE SC3 RGB+ для Linux
+# FIFINE SC3 RGB+ для Linux и Windows
 
 [English](README.md) · Русский
 
-Нативный Linux-порт [FIFINE SC3 RGB+ v2.5.2](https://github.com/wopln/FIFINE-SC3-RGB-Plus/tree/v2.5.2) для микшера FIFINE AmpliGame SC3 (`3142:0c33`). Бэкенд Rust управляет USB, подсветкой, ярлыками и прошивкой. Приложение PySide6 связывается с ним через JSON по строкам.
+Нативное приложение для [FIFINE SC3 RGB+ v2.5.2](https://github.com/wopln/FIFINE-SC3-RGB-Plus/tree/v2.5.2) и микшера FIFINE AmpliGame SC3 (`3142:0c33`), в первую очередь для Linux. Это основная платформа проекта. Тот же интерфейс PySide6 и бэкенд Rust также поддерживают Windows 10 (1809+) и Windows 11 x64; для USB там используется нативный Windows HID.
 
-Проверено на Linux Mint 22.3 (x86-64). [Главное окно](docs/preview.png) · [Эффекты подсветки](docs/effects.png)
+Linux-версия и физическая SC3 проверены на Linux Mint 22.3 x86-64. Windows-версия проверена с одной физической SC3 на Windows 10 Pro x64 (сборка 19045); аппаратная проверка на Windows 11 ещё нужна. [Главное окно](docs/preview.png) · [Эффекты подсветки](docs/effects.png)
+
+См. [поддержку Windows, установку и границы проверки](docs/windows.md).
 
 ## Установка пакета (x86-64)
 
-Скачайте пакет из [релиза 0.3.1](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1) или соберите его по [инструкции по упаковке](packaging/README.md). Готовые файлы локальной сборки появляются в `dist/`. Выполните команду установки из папки с нужным файлом.
+Скачайте пакет из [релиза 0.3.1-1](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1-1) или соберите его по [инструкции по упаковке](packaging/README.md). Готовые файлы локальной сборки появляются в `dist/`. Выполните команду установки из папки с нужным файлом.
 
 | Дистрибутив | Установка |
 | --- | --- |
-| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.1-1_amd64.deb` |
-| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.1-1.fc44.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.1-1.x86_64.rpm` |
-| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.1-1-x86_64.pkg.tar.zst` |
+| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.1-2_amd64.deb` |
+| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.1-2.fc44.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.1-2.x86_64.rpm` |
+| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.1-2-x86_64.pkg.tar.zst` |
+| Windows 10 1809+, Windows 11 x64 | `sc3-rgb-plus-0.3.1-windows-preview-x64-Setup.exe` (также доступен portable ZIP) |
 
-Для Arch и Manjaro собирайте пакет в целевом дистрибутиве, чтобы он соответствовал версиям системных библиотек. Системные пакеты ставят правило udev для SC3 и FlashBoot; после установки переподключите микшер. Откройте **FIFINE SC3 RGB+** из меню приложений или запустите `sc3-rgb-plus --demo`, чтобы попробовать интерфейс без микшера. Для перехода на русский выберите **Русский** в **Settings → Language**: выбор применяется сразу и сохраняется.
+Ревизия Debian `-2` обновляет прежний пакет `0.3.1-1`. Для Arch и Manjaro собирайте пакет в целевом дистрибутиве, чтобы он соответствовал версиям системных библиотек. Пакеты Linux устанавливают правило udev для SC3 и FlashBoot; после установки переподключите микшер. Откройте **FIFINE SC3 RGB+** из меню приложений или запустите `sc3-rgb-plus --demo`, чтобы попробовать интерфейс без микшера. Для перехода на русский выберите **Русский** в **Settings → Language**: выбор применяется сразу и сохраняется.
+
+В Windows можно запустить Setup или распаковать portable ZIP; Python и Rust не требуются. Действия кнопок Windows запускают `.exe` и `.lnk`. Образы прошивок скачиваются и проверяются отдельно и не входят в Windows-комплект.
 
 ### AppImage
 
@@ -39,6 +44,10 @@ sudo udevadm control --reload-rules
 ```
 
 Переподключите микшер. Если Qt сообщает об отсутствующей библиотеке, см. [зависимости AppImage](packaging/README.md#appimage-runtime-dependencies).
+
+### Windows
+
+Windows Setup и portable ZIP работают на x64 Windows 10 версии 1809 или новее и Windows 11. Бэкенд Rust использует стандартный драйвер Windows HID. Windows-версия физически проверена на одной SC3 с Windows 10; аппаратная проверка Windows 11 ещё нужна. Подробности — в [описании Windows-версии и проверок](docs/windows.md).
 
 ## Запуск из исходников
 
@@ -81,6 +90,7 @@ sudo udevadm control --reload-rules
 - [RGB Zones](docs/rgb-zones.md) — рекомендуемая прошивка. На микшере с обычной RGB+ 1.5 и CBTN v4 выберите **Настройки → Обновления → Установить RGB Zones**. Если уже стоит предыдущая RGB Zones, выберите **Обновить RGB Zones**. Приложение скачает проверенный исходный образ, применит патч локально и предложит подтвердить запись. **Файл RGB Zones…** позволяет выбрать текущий образ, собранный отдельно.
 - Если на микшере Stock V22 или RGB+ 1.4, сначала нажмите **Обновить прошивку**, чтобы установить обычную RGB+ 1.5. После установки RGB Zones кнопка **Тест зон RGB…** проверяет подсветку элементов, а **Вернуть RGB+ 1.5** восстанавливает обычную версию.
 - **Настройки → Диагностика → Восстановить заводскую прошивку** возвращает Stock V22. Если обновление прервалось, переподключите микшер к исходному USB-порту, чтобы приложение сопоставило его с FlashBoot. Отчёты доступны в **Журналы прошивки**.
+- Обновлённый Linux-бэкенд распознаёт LIN2 и сохраняет правильное чередование USB-прерываний. Для микшера с LIN2 используйте этот выпуск: в старом Linux-бэкенде `0.3.1-1` такой совместимости нет. См. [исследование LIN2](docs/cbtn-windows.md).
 
 Готовые образы прошивок получаются отдельно.
 

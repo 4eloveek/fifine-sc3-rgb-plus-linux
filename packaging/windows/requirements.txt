@@ -1,0 +1,10 @@
+# Qt 6.12 is the last Qt series supporting Windows 10 (1809+).
+PySide6-Essentials==6.12.1
+shiboken6==6.12.1
+pyinstaller==6.17.0
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+packaging==26.4
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

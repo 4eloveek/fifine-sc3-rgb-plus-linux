@@ -1,3 +1,3 @@
-"""FIFINE SC3 RGB+ for Linux."""
+"""FIFINE SC3 RGB+ desktop application."""
 
 __version__ = "0.3.1"

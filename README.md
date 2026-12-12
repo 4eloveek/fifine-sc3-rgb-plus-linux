@@ -1,23 +1,28 @@
-# FIFINE SC3 RGB+ for Linux
+# FIFINE SC3 RGB+ for Linux and Windows
 
 English · [Русский](README.ru.md)
 
-A native Linux port of [FIFINE SC3 RGB+ v2.5.2](https://github.com/wopln/FIFINE-SC3-RGB-Plus/tree/v2.5.2) for the FIFINE AmpliGame SC3 mixer (`3142:0c33`). A Rust backend handles USB, lighting, shortcuts, and firmware. The PySide6 desktop app communicates with it over newline-delimited JSON.
+A Linux-first native controller for [FIFINE SC3 RGB+ v2.5.2](https://github.com/wopln/FIFINE-SC3-RGB-Plus/tree/v2.5.2) and the FIFINE AmpliGame SC3 mixer (`3142:0c33`). Linux is the primary platform. The same PySide6 desktop interface and Rust backend also support Windows 10 (1809+) and Windows 11 x64, using native Windows HID for USB communication.
 
-Tested on Linux Mint 22.3 (x86-64). [Main window](docs/preview.png) · [Lighting effects](docs/effects.png)
+The Linux build and physical SC3 are tested on Linux Mint 22.3 x86-64. The Windows build and one physical SC3 are tested on Windows 10 Pro x64 (build 19045); Windows 11 hardware validation is pending. [Main window](docs/preview.png) · [Lighting effects](docs/effects.png)
+
+See [Windows support, installation and verification scope](docs/windows.md).
 
 ## Install a package (x86-64)
 
-Download a package from [the 0.3.1 release](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1), or see the [build instructions](packaging/README.md) for producing packages in `dist/`. Run the install command from the directory containing the corresponding file.
+Download a package from [release 0.3.1-1](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1-1), or see the [build instructions](packaging/README.md) for producing packages in `dist/`. Run the install command from the directory containing the corresponding file.
 
 | Distribution | Install |
 | --- | --- |
-| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.1-1_amd64.deb` |
-| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.1-1.fc44.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.1-1.x86_64.rpm` |
-| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.1-1-x86_64.pkg.tar.zst` |
+| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.1-2_amd64.deb` |
+| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.1-2.fc44.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.1-2.x86_64.rpm` |
+| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.1-2-x86_64.pkg.tar.zst` |
+| Windows 10 1809+, Windows 11 x64 | `sc3-rgb-plus-0.3.1-windows-preview-x64-Setup.exe` (portable ZIP also available) |
 
-Build the Arch-style package on the target distribution to match its system libraries. The system packages install the udev rule for SC3 and FlashBoot; unplug and reconnect the mixer after installing. Open **FIFINE SC3 RGB+** from the application menu, or run `sc3-rgb-plus --demo` to try it without a mixer. The default language is English; select **Русский** in **Settings → Language** to switch and save it.
+The Debian revision `-2` upgrades the earlier `0.3.1-1` package. Build the Arch-style package on the target distribution to match its system libraries. Linux system packages install the udev rule for SC3 and FlashBoot; unplug and reconnect the mixer after installing. Open **FIFINE SC3 RGB+** from the application menu, or run `sc3-rgb-plus --demo` to try it without a mixer. The default language is English; select **Русский** in **Settings → Language** to switch and save it.
+
+Windows users can run the Setup installer or extract the portable ZIP; Python and Rust are not required. Windows actions can launch `.exe` files and `.lnk` shortcuts. Firmware images are downloaded and validated separately and are not included in the Windows bundle.
 
 ### AppImage
 
@@ -39,6 +44,10 @@ sudo udevadm control --reload-rules
 ```
 
 Unplug and reconnect the mixer. See [AppImage dependencies](packaging/README.md#appimage-runtime-dependencies) if Qt reports a missing system library.
+
+### Windows
+
+The Windows installer and portable ZIP support x64 Windows 10 version 1809 or newer and Windows 11. The native Rust backend uses the standard Windows HID driver. The Windows port has been physically tested on Windows 10 with one SC3; Windows 11 still needs a hardware test. See [Windows installation and verification details](docs/windows.md).
 
 ## Run from source
 
@@ -81,6 +90,7 @@ The same commands are available in **Settings → Troubleshooting → USB access
 - [RGB Zones](docs/rgb-zones.md) is the recommended firmware. On a mixer running regular RGB+ 1.5 with CBTN v4, select **Settings → Updates → Install RGB Zones**. On an older RGB Zones build, select **Update RGB Zones**. The app downloads the verified upstream image, applies the patch locally, and then asks for confirmation. **Choose RGB Zones File…** accepts the current image built separately.
 - If the mixer is running Stock V22 or RGB+ 1.4, first use **Update Firmware** to install regular RGB+ 1.5. With RGB Zones installed, use **Identify RGB Zones…** to test the panel or **Restore RGB+ 1.5** to return to the regular version.
 - **Settings → Troubleshooting → Restore Original Firmware** restores Stock V22. If an update is interrupted, reconnect the mixer to its original USB port so the app can associate it with FlashBoot. Logs are available under **Firmware Logs**.
+- The updated Linux backend recognizes LIN2 and preserves its USB interrupt toggle. Use this release for a mixer already running LIN2; the older Linux `0.3.1-1` backend does not include this compatibility fix. See [the LIN2 investigation](docs/cbtn-windows.md).
 
 Firmware binaries are obtained separately.
 

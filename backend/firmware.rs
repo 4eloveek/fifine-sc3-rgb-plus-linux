@@ -26,6 +26,8 @@ mod zones_patch;
 mod tests;
 
 const MVA_LEN: usize = 1_726_821;
+#[path = "cbtn_interrupt_patch.rs"]
+mod cbtn_patch;
 const MAX_DOWNLOAD: usize = 30_000_000;
 const RGB_URL: &str = "https://raw.githubusercontent.com/wopln/FIFINE-SC3-RGB-Plus/5f76e84542e365fbbac5eeee1542b57d21ba2a10/firmware/candidates/mod15/SC3-V22-RGB-Mod-1.5-CustomButtons.mva";
 const STOCK_URL: &str = "https://drive.usercontent.google.com/download?id=1m-0rOcdrf68bRVfFfszwq_mcGg26tLt-&export=download&confirm=t";
@@ -42,6 +44,7 @@ const CONST_LEN: usize = 0x70f31;
 pub enum Target {
     Rgb,
     RgbZones,
+    RgbZonesCbtn,
     Stock,
 }
 
@@ -50,6 +53,7 @@ impl Target {
         match self {
             Self::Rgb => "RGB+ Firmware 1.5 (CBTN v4)",
             Self::RgbZones => "RGB Zones with Line In routing (CBTN v4)",
+            Self::RgbZonesCbtn => "Experimental RGB Zones + CBTN interrupt fix (LIN2)",
             Self::Stock => "Original Stock V22",
         }
     }
@@ -59,6 +63,9 @@ impl Target {
             Self::Rgb => "02dacd0f2692e4ea064647378718047ded3c197081b53a26a95a0e8bdf6f9acf",
             // Reproducible image from firmware/build_rgb_zones.py; see docs/rgb-zones.md.
             Self::RgbZones => "6ceff322b51ae08bdd0b42b419354d8135cc9d7e97e1477d4d46b3cb6bef30c7",
+            Self::RgbZonesCbtn => {
+                "10af01dc6cdf7cb089108cc1c0cb6bc741ac73907c30cd731d9dcdfe7fdd3cd3"
+            }
             Self::Stock => "01a282431c3d82ffd64aa7095f8e151893f459094e2c5ee08010dba430cffcdd",
         }
     }
@@ -67,6 +74,7 @@ impl Target {
         match self {
             Self::Rgb => 0xfb45,
             Self::RgbZones => 0x7427,
+            Self::RgbZonesCbtn => 0x3964,
             Self::Stock => 0x4531,
         }
     }
@@ -76,7 +84,12 @@ impl Target {
             Self::Rgb => {
                 profile.firmware == Firmware::Rgb15 && profile.current() && profile.buttons
             }
-            Self::RgbZones => profile.supports_line_in() && profile.buttons,
+            Self::RgbZones => {
+                profile.supports_line_in() && profile.buttons && !profile.interrupt_toggle_fixed
+            }
+            Self::RgbZonesCbtn => {
+                profile.supports_line_in() && profile.buttons && profile.interrupt_toggle_fixed
+            }
             Self::Stock => profile.firmware == Firmware::Stock,
         }
     }
@@ -87,13 +100,20 @@ impl Target {
                 profile.firmware,
                 Firmware::Stock | Firmware::Rgb14 | Firmware::RgbZones
             ),
-            Self::RgbZones => profile.current() && !profile.supports_line_in(),
+            Self::RgbZones => {
+                profile.current() && (!profile.supports_line_in() || profile.interrupt_toggle_fixed)
+            }
+            Self::RgbZonesCbtn => {
+                profile.supports_line_in() && profile.buttons && !profile.interrupt_toggle_fixed
+            }
             Self::Stock => profile.supports_rgb(),
         }
     }
 
     pub(crate) fn permits_recovery(self) -> bool {
-        matches!(self, Self::Rgb | Self::Stock)
+        // LIN2 is a full, hash-verified code/constant image. It can complete an
+        // interrupted candidate installation on the already-associated port.
+        matches!(self, Self::Rgb | Self::RgbZonesCbtn | Self::Stock)
     }
 }
 
@@ -130,12 +150,15 @@ impl Package {
             data
         } else {
             let url = match target {
-                Target::Rgb | Target::RgbZones => RGB_URL,
+                Target::Rgb | Target::RgbZones | Target::RgbZonesCbtn => RGB_URL,
                 Target::Stock => STOCK_URL,
             };
             let source = download(url, MAX_DOWNLOAD)?;
             if matches!(target, Target::RgbZones) {
                 return Self::prepare_zones(source);
+            }
+            if matches!(target, Target::RgbZonesCbtn) {
+                return Self::prepare_cbtn(Self::prepare_zones(source)?);
             }
             source
         };
@@ -165,6 +188,25 @@ impl Package {
         let crc = Crc::<u16>::new(&CRC_16_XMODEM).checksum(&base.data[..end]);
         base.data[end..end + 2].copy_from_slice(&crc.to_le_bytes());
         Self::validate(Target::RgbZones, base.data)
+    }
+
+    fn prepare_cbtn(mut base: Self) -> Result<Self> {
+        if !matches!(base.target, Target::RgbZones) {
+            return Err(error("CBTN repair requires the verified RGB Zones base"));
+        }
+        let code = &mut base.data[base.code_start..base.code_start + CODE_LEN];
+        for &(offset, delta) in cbtn_patch::CODE_XOR {
+            let bytes = code
+                .get_mut(offset..offset + delta.len())
+                .ok_or_else(|| error("Invalid CBTN patch range"))?;
+            for (byte, mask) in bytes.iter_mut().zip(delta) {
+                *byte ^= mask;
+            }
+        }
+        let end = MVA_LEN - 4;
+        let crc = Crc::<u16>::new(&CRC_16_XMODEM).checksum(&base.data[..end]);
+        base.data[end..end + 2].copy_from_slice(&crc.to_le_bytes());
+        Self::validate(Target::RgbZonesCbtn, base.data)
     }
 
     fn unzip(target: Target, raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -279,7 +321,18 @@ impl Package {
 }
 
 pub fn download(url: &str, max_bytes: usize) -> Result<Vec<u8>> {
-    let result = Command::new("curl")
+    #[cfg(target_os = "linux")]
+    let mut command = Command::new("curl");
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let root = std::env::var_os("SystemRoot")
+            .ok_or_else(|| error("Windows system directory is unavailable"))?;
+        let mut command = Command::new(std::path::PathBuf::from(root).join("System32/curl.exe"));
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        command
+    };
+    let result = command
         .args([
             "--fail",
             "--silent",
@@ -314,13 +367,20 @@ pub trait Adapter {
     fn delay(&mut self, duration: Duration);
 }
 
-pub struct Linux;
+pub struct System;
 
-impl Adapter for Linux {
+impl Adapter for System {
     fn on_port(&mut self, port: &str) -> Result<Option<Device>> {
-        Ok(usb::discover()
+        let mut devices = usb::discover()
             .into_iter()
-            .find(|device| device.port == port))
+            .filter(|device| device.port == port);
+        let selected = devices.next();
+        if devices.next().is_some() {
+            return Err(error(
+                "More than one HID candidate on the selected SC3 port",
+            ));
+        }
+        Ok(selected)
     }
 
     fn open(&mut self, device: &Device) -> Result<Box<dyn Reports>> {
@@ -350,11 +410,15 @@ fn update(progress: &mut impl FnMut(Progress), percent: u8, detail: impl Into<St
 }
 
 fn wait_for(io: &mut impl Adapter, before: &Device, kind: Kind, seconds: usize) -> Result<Device> {
+    let mut disconnected = false;
     for _ in 0..seconds * 4 {
         if let Some(device) = io.on_port(&before.port)? {
-            if device.kind == kind && !device.same_connection(before) {
+            if device.kind == kind && (disconnected || !device.same_connection(before)) {
                 return Ok(device);
             }
+        } else {
+            // Windows can reuse the same HID path after FlashBoot restarts.
+            disconnected = true;
         }
         io.delay(Duration::from_millis(250));
     }
@@ -462,7 +526,8 @@ fn boot_session(
         low,
         format!("FlashBoot stage {session}: erasing application regions"),
     );
-    link.output(&usb::padded(b"chiperas"), IO_TIMEOUT)?;
+    link.output(&usb::padded(b"chiperas"), IO_TIMEOUT)
+        .map_err(|err| error(format!("FlashBoot stage {session}: erase command: {err}")))?;
     let (mut previous, mut no_status, mut erased) = (0, 0, false);
     for attempt in 0..ERASE_POLLS {
         match link.input(ERASE_TIMEOUT) {
@@ -487,15 +552,20 @@ fn boot_session(
                     break;
                 }
             }
-            // Linux surfaces a device's missing erase status through libusb.
+            // Both transports classify a device's missing erase status as USB I/O.
             // Only tolerate it after real progress, through the entire polling
             // window, and still require exact, fresh metadata below.
-            Err(Error::Usb(rusb::Error::Io | rusb::Error::Pipe | rusb::Error::Timeout))
+            Err(Error::Usb(usb::UsbError::Io | usb::UsbError::Pipe | usb::UsbError::Timeout))
                 if previous > 0 =>
             {
                 no_status += 1
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                return Err(error(format!(
+                    "FlashBoot stage {session}: erase status poll {}: {err}",
+                    attempt + 1
+                )))
+            }
         }
         if attempt + 1 < ERASE_POLLS {
             io.delay(Duration::from_millis(500));
@@ -506,8 +576,16 @@ fn boot_session(
     }
     io.delay(Duration::from_secs(1));
 
-    link.output(&package.metadata, IO_TIMEOUT)?;
-    let selection = link.input(IO_TIMEOUT)?;
+    update(
+        progress,
+        low,
+        format!("FlashBoot stage {session}: sending firmware metadata"),
+    );
+    link.output(&package.metadata, IO_TIMEOUT)
+        .map_err(|err| error(format!("FlashBoot stage {session}: metadata write: {err}")))?;
+    let selection = link
+        .input(IO_TIMEOUT)
+        .map_err(|err| error(format!("FlashBoot stage {session}: metadata reply: {err}")))?;
     let full = match selection.get(8..13) {
         Some(b"\xff\x55\xff\xff\xff") => false,
         Some(b"\x55\x55\xff\xff\xff") => true,
@@ -542,7 +620,14 @@ fn boot_session(
     for (command, start, len) in sections {
         let mut prepare = usb::padded(*command);
         prepare[8..].copy_from_slice(&previous[8..]);
-        link.output(&prepare, IO_TIMEOUT)?;
+        let label = std::str::from_utf8(*command).expect("ASCII section name");
+        update(
+            progress,
+            low + ((high - low) as usize * done / total) as u8,
+            format!("FlashBoot stage {session}: preparing {label}"),
+        );
+        link.output(&prepare, IO_TIMEOUT)
+            .map_err(|err| error(format!("FlashBoot stage {session}: {label} prepare: {err}")))?;
         let sectors = len.div_ceil(SECTOR);
         io.delay(Duration::from_millis((sectors * 3) as u64));
         for sector in (1..sectors).chain(std::iter::once(0)) {
@@ -550,12 +635,15 @@ fn boot_session(
             let offset = start + sector * SECTOR;
             let bytes = &package.data[offset..(offset + SECTOR).min(package.data.len())];
             group[..bytes.len()].copy_from_slice(bytes);
-            for block in group.as_chunks::<256>().0 {
-                link.output(block, IO_TIMEOUT)?;
+            for (index, block) in group.as_chunks::<256>().0.iter().enumerate() {
+                link.output(block, IO_TIMEOUT).map_err(|err| {
+                    error(format!(
+                        "FlashBoot stage {session}: {label} sector {sector} block {index}: {err}"
+                    ))
+                })?;
             }
             previous.copy_from_slice(&group[..256]);
             previous[8] = 0x55;
-            let label = std::str::from_utf8(*command).expect("ASCII section name");
             if link
                 .input(IO_TIMEOUT)
                 .map_err(|e| error(format!("{label} sector {sector}: {e}")))?
@@ -584,7 +672,7 @@ fn boot_session(
         Ok(()) => Ok(full),
         // "upinfo" can disconnect before the status stage. A subsequent
         // re-enumeration and a verified profile, not this error, prove success.
-        Err(Error::Usb(rusb::Error::NoDevice | rusb::Error::Io | rusb::Error::Pipe))
+        Err(Error::Usb(usb::UsbError::NoDevice | usb::UsbError::Io | usb::UsbError::Pipe))
             if start.elapsed() <= Duration::from_millis(250) =>
         {
             Ok(full)

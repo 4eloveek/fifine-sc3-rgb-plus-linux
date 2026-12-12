@@ -21,6 +21,8 @@ struct Simulator {
     return_firmware: Firmware,
     initial_line_in: bool,
     return_line_in: bool,
+    initial_fixed: bool,
+    return_fixed: bool,
     boot_on_other_port: bool,
     wrong_ack: bool,
     stale_erase: bool,
@@ -46,6 +48,7 @@ impl Simulator {
         let (initial_firmware, return_firmware) = match package.target {
             Target::Rgb => (Firmware::Stock, Firmware::Rgb15),
             Target::RgbZones => (Firmware::Rgb15, Firmware::RgbZones),
+            Target::RgbZonesCbtn => (Firmware::RgbZones, Firmware::RgbZones),
             Target::Stock => (Firmware::Rgb15, Firmware::Stock),
         };
         Self {
@@ -54,8 +57,10 @@ impl Simulator {
             stage: 0,
             initial_firmware,
             return_firmware,
-            initial_line_in: false,
-            return_line_in: matches!(package.target, Target::RgbZones),
+            initial_line_in: matches!(package.target, Target::RgbZonesCbtn),
+            return_line_in: matches!(package.target, Target::RgbZones | Target::RgbZonesCbtn),
+            initial_fixed: false,
+            return_fixed: matches!(package.target, Target::RgbZonesCbtn),
             boot_on_other_port: false,
             wrong_ack: false,
             stale_erase: false,
@@ -92,7 +97,8 @@ impl Simulator {
             product: "fifine SC3".into(),
             serial: "20190808".into(),
             revision: "0100".into(),
-            sysfs: PathBuf::new(),
+            native_path: PathBuf::new(),
+            generation: 0,
         }
     }
 
@@ -168,7 +174,16 @@ impl Reports for Link {
                         if (sim.finalized < 2 && sim.initial_line_in)
                             || (sim.finalized >= 2 && sim.return_line_in)
                         {
-                            report[0x20..0x24].copy_from_slice(b"LIN1");
+                            let fixed = if sim.finalized < 2 {
+                                sim.initial_fixed
+                            } else {
+                                sim.return_fixed
+                            };
+                            report[0x20..0x24].copy_from_slice(if fixed {
+                                b"LIN2"
+                            } else {
+                                b"LIN1"
+                            });
                         }
                     }
                     report
@@ -246,7 +261,7 @@ impl Reports for Link {
                 sim.parts.clear();
                 sim.finalized += 1;
                 sim.state = State::Idle;
-                return Err(Error::Usb(rusb::Error::NoDevice));
+                return Err(Error::Usb(usb::UsbError::NoDevice));
             }
             state => panic!("Unexpected write in {state:?}"),
         }
@@ -266,7 +281,7 @@ impl Reports for Link {
                     if sim.erase_reads == 16 {
                         sim.state = State::Metadata;
                     }
-                    return Err(Error::Usb(rusb::Error::Pipe));
+                    return Err(Error::Usb(usb::UsbError::Pipe));
                 }
                 let mut status = usb::padded(b"\x00\x00\x20\x00eras");
                 status[8] = if sim.stage == 0 { 16 } else { 30 };
@@ -417,6 +432,38 @@ fn reconnect_alone_does_not_prove_the_update() {
 }
 
 #[test]
+fn boot_reenumeration_accepts_a_new_arrival_or_observed_disconnect_not_a_stale_path() {
+    use std::collections::VecDeque;
+    struct Reconnect(VecDeque<Option<Device>>);
+    impl Adapter for Reconnect {
+        fn on_port(&mut self, _: &str) -> Result<Option<Device>> {
+            Ok(self.0.pop_front().flatten())
+        }
+        fn open(&mut self, _: &Device) -> Result<Box<dyn Reports>> {
+            panic!("discovery only")
+        }
+        fn has_buttons(&mut self, _: &Device) -> bool {
+            false
+        }
+        fn delay(&mut self, _: Duration) {}
+    }
+    let (_, mut boot, _) = fixture(Target::Rgb);
+    boot.kind = Kind::Boot;
+    boot.generation = 100;
+    let mut fresh = boot.clone();
+    fresh.generation = 101;
+    let mut changed = Reconnect(VecDeque::from([Some(boot.clone()), Some(fresh.clone())]));
+    assert_eq!(wait_for(&mut changed, &boot, Kind::Boot, 1).unwrap(), fresh);
+    let mut disconnected = Reconnect(VecDeque::from([None, Some(boot.clone())]));
+    assert_eq!(
+        wait_for(&mut disconnected, &boot, Kind::Boot, 1).unwrap(),
+        boot
+    );
+    let mut stale = Reconnect(VecDeque::from(vec![Some(boot.clone()); 4]));
+    assert!(wait_for(&mut stale, &boot, Kind::Boot, 1).is_err());
+}
+
+#[test]
 fn local_zones_preparation_rejects_an_unverified_source() {
     let err = Package::prepare_zones(vec![0; MVA_LEN])
         .err()
@@ -504,4 +551,66 @@ fn restoring_rgb15_fails_verification_if_zones_remains_active() {
     let err = flash(&mut mock, &device, &package, |_| {}).unwrap_err();
     assert!(err.to_string().contains("verification failed"));
     assert_eq!(mock.0.borrow().finalized, 2);
+}
+
+#[test]
+fn cbtn_candidate_requires_lin2_after_update_and_allows_verified_rollback() {
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
+    let result = flash(&mut mock, &device, &package, |_| {}).unwrap();
+    assert!(result.interrupt_toggle_fixed && result.supports_line_in() && result.buttons);
+    assert_eq!(mock.0.borrow().data_reports, [1808, 6496]);
+
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
+    mock.0.borrow_mut().return_fixed = false;
+    assert!(flash(&mut mock, &device, &package, |_| {})
+        .unwrap_err()
+        .to_string()
+        .contains("verification failed"));
+
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
+    mock.0.borrow_mut().initial_fixed = true;
+    assert!(
+        flash(&mut mock, &device, &package, |_| {})
+            .unwrap()
+            .interrupt_toggle_fixed
+    );
+    assert!(!mock.0.borrow().feature_set);
+
+    let (package, device, mut mock) = fixture(Target::RgbZones);
+    {
+        let mut sim = mock.0.borrow_mut();
+        sim.initial_firmware = Firmware::RgbZones;
+        sim.initial_line_in = true;
+        sim.initial_fixed = true;
+    }
+    let restored = flash(&mut mock, &device, &package, |_| {}).unwrap();
+    assert!(!restored.interrupt_toggle_fixed && restored.supports_line_in());
+    assert_eq!(mock.0.borrow().finalized, 2);
+}
+
+#[test]
+fn cbtn_candidate_can_finish_from_the_associated_bootloader_after_interruption() {
+    let (package, _, mut mock) = fixture(Target::RgbZonesCbtn);
+    let boot = {
+        let mut sim = mock.0.borrow_mut();
+        sim.kind = Kind::Boot;
+        sim.stage = 1;
+        sim.finalized = 1;
+        sim.device()
+    };
+    let result = flash(&mut mock, &boot, &package, |_| {}).unwrap();
+    assert!(result.interrupt_toggle_fixed);
+    assert!(!mock.0.borrow().feature_set);
+    assert_eq!(mock.0.borrow().data_reports, [6496]);
+
+    let (package, _, mut mock) = fixture(Target::RgbZonesCbtn);
+    let selected = {
+        let mut sim = mock.0.borrow_mut();
+        sim.kind = Kind::Boot;
+        let before = sim.device();
+        sim.boot_on_other_port = true;
+        before
+    };
+    assert!(flash(&mut mock, &selected, &package, |_| {}).is_err());
+    assert_eq!(mock.0.borrow().state, State::Idle);
 }

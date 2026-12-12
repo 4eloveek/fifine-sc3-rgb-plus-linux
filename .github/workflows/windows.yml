@@ -1,0 +1,56 @@
+name: Windows preview
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["backend/**", "sc3rgb/**", "tests/**", "Cargo.*", "packaging/windows/**", "packaging/build-windows.py", "packaging/qt-runtime.sha256", "docs/windows.md", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["backend/**", "sc3rgb/**", "tests/**", "Cargo.*", "packaging/windows/**", "packaging/build-windows.py", "packaging/qt-runtime.sha256", "docs/windows.md", ".github/workflows/windows.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup component add rustfmt clippy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Python dependencies
+        run: python -m pip install -r packaging/windows/requirements.txt
+      - name: Rust checks and simulated firmware transport
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Qt and Rust demo
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -B tests/smoke_gui.py
+      - name: Build and test portable bundle and installer
+        run: python packaging/build-windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sc3-windows-preview-x64
+          path: |
+            dist/windows/*.zip
+            dist/windows/*-Setup.exe
+            dist/windows/SHA256SUMS
+          if-no-files-found: error

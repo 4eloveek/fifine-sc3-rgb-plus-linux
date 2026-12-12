@@ -15,6 +15,16 @@ RUSSIAN = {
     "●  Checking…": "●  Проверка…",
     "◉  Device Status": "◉  Состояние устройства",
     "Start with Linux": "Запускать при входе",
+    "Start with Windows": "Запускать при входе",
+    "Choose Windows app or shortcut": "Выбор приложения или ярлыка Windows",
+    "Applications and shortcuts (*.exe *.lnk)": "Приложения и ярлыки (*.exe *.lnk)",
+    "Current: {version} · Windows": "Версия: {version} · Windows",
+    "Repair, recovery and Windows HID access for your FIFINE SC3.": "Восстановление и доступ к FIFINE SC3 через Windows HID.",
+    "SC3 uses the built-in Windows HID driver. Close other mixer software before connecting.": "SC3 использует встроенный HID-драйвер Windows. Перед подключением закройте другие программы управления микшером.",
+    "Choose an existing application or executable by its full path": "Укажите полный путь к существующему приложению или исполняемому файлу",
+    "Choose a Windows application (.exe) or shortcut (.lnk)": "Выберите приложение Windows (.exe) или ярлык (.lnk)",
+    "USB access is denied. Close other SC3 software and reconnect the mixer.": "Нет доступа к USB. Закройте другие программы управления SC3 и переподключите микшер.",
+    "Custom A–D application shortcuts are active. Windows HID input.": "Ярлыки CUSTOM A–D активны. Приём через Windows HID.",
     "Restore RGB state at login": "Восстанавливать подсветку при входе",
     "App: {version}": "Приложение: {version}",
     "FW: —": "Прошивка: —",
@@ -122,6 +132,20 @@ RUSSIAN = {
     "Not assigned": "Не назначено",
     "Choose App": "Выбрать…",
     "Test App": "Запуск",
+    "Check Button Input": "Проверить события кнопок",
+    "Experimental CUSTOM button repair": "Экспериментальное исправление CUSTOM",
+    "Firmware repair for repeated CUSTOM presses, verified on one Windows 10 SC3. Linux hardware validation is pending.":
+        "Исправление повторных нажатий CUSTOM проверено на одной SC3 с Windows 10. Проверка устройства в Linux ещё впереди.",
+    "Choose CUSTOM Repair File…": "Выбрать файл исправления CUSTOM…",
+    "Experimental RGB Zones + CBTN interrupt fix (LIN2)": "Экспериментальная RGB Zones с исправлением USB-кнопок (LIN2)",
+    "RGB Zones + Line In · LIN2": "RGB Zones + Line In · LIN2",
+    "Restore RGB Zones (LIN1)": "Вернуть RGB Zones (LIN1)",
+    "Read the mixer release counter once. This does not launch an app.":
+        "Разово прочитать счётчик отпусканий в микшере. Приложение запускаться не будет.",
+    "Mixer counter: {counter} · Last button: {button} · App USB events: {received} · Shortcuts: {mode}":
+        "Счётчик микшера: {counter} · Последняя кнопка: {button} · Событий USB в приложении: {received} · Ярлыки: {mode}",
+    "SC3 did not return a valid CBTN v4 button status": "SC3 вернула неверный статус кнопок CBTN v4",
+    "Connect an SC3 with verified CBTN v4 firmware": "Подключите SC3 с проверенной прошивкой CBTN v4",
     "Clear": "Сброс",
     "Test": "Тест",
     "Launch the app assigned to {button} without pressing the device":
@@ -349,6 +373,8 @@ BACKEND_FORMATS = {
     "{app}: launch returned {status}": "{app}: запуск завершился со статусом {status}",
     "Upstream RGB+ {version} · this Linux port is updated separately":
         "Исходный проект: RGB+ {version} · Linux-порт обновляется отдельно",
+    "Upstream RGB+ {version} · this application is updated separately":
+        "Исходный проект: RGB+ {version} · это приложение обновляется отдельно",
     "{target} · SHA-256 {hash} · {code} code + {data} const sectors":
         "{target} · SHA-256 {hash} · секторы: код — {code}, ресурсы — {data}",
     "{target} verified on the SC3": "На SC3 подтверждена версия: {target}",

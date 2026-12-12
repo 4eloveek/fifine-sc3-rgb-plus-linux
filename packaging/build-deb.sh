@@ -2,6 +2,14 @@
 set -eu
 . "$(dirname "$(realpath "$0")")/build-common.sh"
 
+revision=${SC3_DEB_REVISION:-2}
+case "$revision" in
+    ''|*[!0-9]*)
+        printf '%s\n' 'SC3_DEB_REVISION must contain only digits.' >&2
+        exit 1
+        ;;
+esac
+
 build_backend
 glibc=$(glibc_floor)
 work=$(mktemp -d)
@@ -21,7 +29,7 @@ installed_size=$(find "$root/usr" \( -type d -o -type l \) -printf '1024\n' -o -
     awk '{ kib += int(($1 + 1023) / 1024) } END { print kib }')
 cat > "$root/DEBIAN/control" <<EOF
 Package: $package
-Version: $version-1
+Version: $version-$revision
 Architecture: amd64
 Maintainer: SC3 RGB+ for Linux contributors <4eloveek@users.noreply.github.com>
 Section: utils
@@ -38,4 +46,4 @@ EOF
 (cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 find "$root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group --uniform-compression --threads-max=1 -Zxz -z6 \
-    --build "$root" "$out/${package}_${version}-1_amd64.deb"
+    --build "$root" "$out/${package}_${version}-${revision}_amd64.deb"

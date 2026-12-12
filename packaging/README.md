@@ -2,6 +2,9 @@
 
 Run the builders from a checkout with Rust 1.88 or newer. They all use the same Cargo lockfile, GUI modules, artwork, desktop entry and launcher. Output goes to `dist/` unless `SC3_PACKAGE_OUT_DIR` is set. The application obtains the firmware separately at run time; the builders do not copy `build/`, downloads or `.MVA` images into the packages.
 
+For the Windows preview, see [Windows build instructions](../docs/windows.md)
+and `python packaging/build-windows.py` on Windows.
+
 ## `.deb` and AppImage
 
 Build on Debian 12 for a backend compatible with Mint 22, Ubuntu 24.04 and Debian 12. A native Mint build of the `.deb` also works on Mint; the builder declares the glibc version required by its actual backend. The AppImage builder checks the glibc 2.34 ABI floor.
@@ -11,6 +14,11 @@ sudo apt install build-essential git python3 curl ca-certificates unzip squashfs
 sh packaging/build-deb.sh
 sh packaging/build-appimage.sh
 ```
+
+`SC3_DEB_REVISION` selects the Debian package revision while keeping the application
+version unchanged. It defaults to `2` for this update so the package upgrades an
+installed `0.3.1-1`; set it to `1` only when reproducing the original package.
+`SC3_PACKAGE_OUT_DIR` can direct the artifact to a separate output folder.
 
 The `.deb` uses the distro's Python and bundles PySide6 Essentials and Shiboken6. The AppImage also bundles a relocatable CPython from [Python Build Standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211) and uses the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108). It emits the udev rule alongside the executable. See the [English](../README.md#appimage) or [Russian](../README.ru.md#appimage) instructions for installing the rule.
 

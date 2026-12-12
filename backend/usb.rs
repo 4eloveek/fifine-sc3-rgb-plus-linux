@@ -6,16 +6,23 @@ use crate::{
     lighting::{LightingFrame, ZoneColors, ZONE_COUNT},
     Error, Result,
 };
+#[cfg(target_os = "linux")]
 use rusb::{
     Context, DeviceHandle, Direction, GlobalContext, Recipient, RequestType, TransferType,
     UsbContext,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use std::io::ErrorKind;
+#[cfg(target_os = "linux")]
 use std::{
     fs::{self, File, OpenOptions},
-    io::{ErrorKind, Read},
+    io::Read,
     os::unix::{fs::OpenOptionsExt, io::AsRawFd},
-    path::{Path, PathBuf},
+    path::Path,
+};
+use std::{
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -24,12 +31,40 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+#[path = "usb_windows.rs"]
+mod windows_transport;
+#[cfg(windows)]
+pub use windows_transport::{discover, has_cbtn_descriptor, ButtonEndpoint, Buttons, Connection};
+
+#[derive(Debug, thiserror::Error)]
+pub enum UsbError {
+    #[error("Access denied")]
+    Access,
+    #[error("Device busy")]
+    Busy,
+    #[error("Device disconnected")]
+    NoDevice,
+    #[error("Input/output error")]
+    Io,
+    #[error("Transfer interrupted")]
+    Interrupted,
+    #[error("Transfer timed out")]
+    Timeout,
+    #[error("Transfer stalled")]
+    Pipe,
+    #[error("{0}")]
+    Other(String),
+}
+
 pub const NORMAL: (u16, u16) = (0x3142, 0x0c33);
 pub const BOOT: (u16, u16) = (0x0000, 0x2244);
 const VERSION_REPLY: &[u8] = b"\xa5\x5a\x00\x07\x31\x00\x01\x01\x01\x21\x05\x16";
 const STOCK_REPLY: &[u8] = b"\xa5\x5a\xfc\x05\xff\x01\x02\x03\x04\x16";
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
+#[cfg(target_os = "linux")]
 const CBTN_INTERFACE: u8 = 3;
+#[cfg(target_os = "linux")]
 const CBTN_ENDPOINT: u8 = 0x81;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -50,24 +85,44 @@ pub struct Device {
     pub serial: String,
     pub revision: String,
     #[serde(skip)]
-    pub(crate) sysfs: PathBuf,
+    pub(crate) native_path: PathBuf,
+    #[serde(skip)]
+    pub(crate) generation: u64,
 }
 
 impl Device {
     pub fn same_connection(&self, other: &Self) -> bool {
-        (self.kind, &self.port, self.bus, self.address)
-            == (other.kind, &other.port, other.bus, other.address)
+        (
+            self.kind,
+            &self.port,
+            self.bus,
+            self.address,
+            &self.native_path,
+            self.generation,
+        ) == (
+            other.kind,
+            &other.port,
+            other.bus,
+            other.address,
+            &other.native_path,
+            other.generation,
+        )
     }
 
     pub fn usb_path(&self) -> PathBuf {
+        #[cfg(windows)]
+        return self.native_path.clone();
+        #[cfg(target_os = "linux")]
         PathBuf::from(format!("/dev/bus/usb/{:03}/{:03}", self.bus, self.address))
     }
 }
 
+#[cfg(target_os = "linux")]
 fn read_value(path: &Path, file: &str) -> String {
     fs::read_to_string(path.join(file)).map_or_else(|_| String::new(), |s| s.trim().to_owned())
 }
 
+#[cfg(target_os = "linux")]
 pub fn discover() -> Vec<Device> {
     let Some(entries) = fs::read_dir("/sys/bus/usb/devices").ok() else {
         return Vec::new();
@@ -92,7 +147,8 @@ pub fn discover() -> Vec<Device> {
                 product: read_value(&path, "product"),
                 serial: read_value(&path, "serial"),
                 revision: read_value(&path, "bcdDevice"),
-                sysfs: path,
+                native_path: path,
+                generation: 0,
             })
         })
         .collect();
@@ -126,6 +182,7 @@ pub struct Profile {
     pub cbtn: u8,
     pub buttons: bool,
     pub line_in_route: Option<LineInRoute>,
+    pub interrupt_toggle_fixed: bool,
 }
 
 impl Profile {
@@ -193,6 +250,7 @@ pub fn hid_layout(mut descriptor: &[u8]) -> Result<Layout> {
     Ok(layout)
 }
 
+#[cfg(target_os = "linux")]
 fn cbtn_layout(layout: Layout) -> bool {
     layout.application == Some((0x00ff, 1))
         && layout.input_bits == 8
@@ -201,6 +259,7 @@ fn cbtn_layout(layout: Layout) -> bool {
         && !layout.numbered
 }
 
+#[cfg(target_os = "linux")]
 fn find_hidraw(device: &Device) -> Option<(PathBuf, Layout)> {
     fs::read_dir("/sys/class/hidraw")
         .ok()?
@@ -208,7 +267,7 @@ fn find_hidraw(device: &Device) -> Option<(PathBuf, Layout)> {
         .find_map(|entry| {
             let parent = fs::canonicalize(entry.path().join("device")).ok()?;
             let interface = parent.parent()?;
-            if interface.parent()? != device.sysfs
+            if interface.parent()? != device.native_path
                 || read_value(interface, "bInterfaceNumber") != "03"
             {
                 return None;
@@ -218,6 +277,7 @@ fn find_hidraw(device: &Device) -> Option<(PathBuf, Layout)> {
         })
 }
 
+#[cfg(target_os = "linux")]
 pub fn has_cbtn_descriptor(device: &Device) -> bool {
     find_hidraw(device).is_some_and(|(_, layout)| cbtn_layout(layout))
 }
@@ -229,6 +289,7 @@ pub trait Reports {
     fn get_feature(&mut self) -> Result<Vec<u8>>;
 }
 
+#[cfg(target_os = "linux")]
 pub struct Connection {
     handle: DeviceHandle<GlobalContext>,
     iface: u8,
@@ -237,6 +298,7 @@ pub struct Connection {
     kind: Kind,
 }
 
+#[cfg(target_os = "linux")]
 impl Connection {
     pub fn open(expected: &Device) -> Result<Self> {
         let ids = match expected.kind {
@@ -365,6 +427,7 @@ impl Connection {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for Connection {
     fn drop(&mut self) {
         let _ = self.handle.release_interface(self.iface);
@@ -374,6 +437,7 @@ impl Drop for Connection {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Reports for Connection {
     fn output(&mut self, payload: &[u8; 256], timeout: Duration) -> Result<()> {
         self.write_report(0x0200, payload, timeout)
@@ -420,7 +484,7 @@ fn query(
         thread::sleep(Duration::from_millis(10));
         match connection.input(CONTROL_TIMEOUT) {
             Ok(reply) if matches(&reply) => return Ok(Some(reply)),
-            Ok(_) | Err(Error::Usb(rusb::Error::Timeout | rusb::Error::Pipe)) => continue,
+            Ok(_) | Err(Error::Usb(UsbError::Timeout | UsbError::Pipe)) => continue,
             Err(err) => return Err(err),
         }
     }
@@ -430,7 +494,7 @@ fn query(
 fn line_in_reply(reply: &[u8]) -> Option<LineInRoute> {
     if !reply.starts_with(b"SC3R\x11\x15\x01\x00")
         || reply.get(0x10..0x15) != Some(b"CBTN\x04")
-        || reply.get(0x1c..0x24) != Some(b"RZ12LIN1")
+        || !matches!(reply.get(0x1c..0x24), Some(b"RZ12LIN1" | b"RZ12LIN2"))
     {
         return None;
     }
@@ -456,6 +520,8 @@ pub fn probe(connection: &mut dyn Reports, event_descriptor: bool) -> Result<Pro
         r.starts_with(b"SC3R")
     })?;
     let line_in_route = rgb.as_deref().and_then(line_in_reply);
+    let interrupt_toggle_fixed = line_in_route.is_some()
+        && rgb.as_deref().and_then(|reply| reply.get(0x20..0x24)) == Some(b"LIN2");
     let (firmware, cbtn) = if let Some(reply) = rgb {
         let kind = match reply.get(..8) {
             Some(b"SC3R\x11\x14\x01\x00") => Firmware::Rgb14,
@@ -486,6 +552,7 @@ pub fn probe(connection: &mut dyn Reports, event_descriptor: bool) -> Result<Pro
         cbtn,
         buttons: false,
         line_in_route,
+        interrupt_toggle_fixed,
     };
     profile.buttons = profile.current() && event_descriptor;
     Ok(profile)
@@ -557,19 +624,59 @@ pub fn verify_shortcut_mode(connection: &mut dyn Reports) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ButtonStatus {
+    pub counter: u16,
+    pub button: Option<char>,
+    pub enabled: bool,
+}
+
+impl ButtonStatus {
+    fn parse(reply: &[u8]) -> Option<Self> {
+        if !reply.starts_with(b"SC3R\x11\x15\x01\x00") || reply.get(0x10..0x15) != Some(b"CBTN\x04")
+        {
+            return None;
+        }
+        let enabled = match reply.get(0x18)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Self {
+            counter: u16::from_le_bytes([reply[0x16], reply[0x17]]),
+            button: decode_button(&reply[0x15..0x16]),
+            enabled,
+        })
+    }
+}
+
+/// User-requested snapshot, never an event poll or a source of app launches.
+/// Layout: upstream v2.5.2 Services/CustomButtons.cs, Sc3QueryReply.TryParse.
+pub fn button_status(connection: &mut dyn Reports) -> Result<ButtonStatus> {
+    connection.output(&padded(b"\xa5\x5a\xfc\x01\x02\x16"), CONTROL_TIMEOUT)?;
+    thread::sleep(Duration::from_millis(10));
+    let snapshot = ButtonStatus::parse(&connection.input(CONTROL_TIMEOUT)?)
+        .ok_or_else(|| error("SC3 did not return a valid CBTN v4 button status"))?;
+    crate::trace::record("button_status", || serde_json::json!(snapshot));
+    Ok(snapshot)
+}
+
 /// The CBTN v4 firmware's endpoint-1 send routine sets CLRDATATOG / ISO
 /// for every release. On Linux the first DATA0 can come through, but the
 /// controller expects DATA1 next and drops subsequent DATA0 packets. Own
 /// just MI_03 so its host toggle can be reset between completed transfers.
 /// See docs/cbtn-linux.md for the investigated firmware build and evidence.
+#[cfg(target_os = "linux")]
 pub struct ButtonEndpoint {
     // `open_device_with_fd` borrows this file descriptor. Field drop order
     // keeps the usbfs File alive until after the libusb handle closes.
     handle: DeviceHandle<Context>,
     file: File,
     detached: bool,
+    reset_data0: bool,
 }
 
+#[cfg(target_os = "linux")]
 impl ButtonEndpoint {
     pub fn open(expected: &Device, profile: &Profile) -> Result<Self> {
         if expected.kind != Kind::Normal
@@ -623,7 +730,7 @@ impl ButtonEndpoint {
         if detached {
             // Refuse to detach any other driver, or the original consumer-HID
             // interface present on stock firmware, even on the same SC3.
-            let hid_driver = fs::read_dir(&expected.sysfs)?.flatten().any(|entry| {
+            let hid_driver = fs::read_dir(&expected.native_path)?.flatten().any(|entry| {
                 let path = entry.path();
                 read_value(&path, "bInterfaceNumber") == "03"
                     && fs::read_link(path.join("driver"))
@@ -644,6 +751,7 @@ impl ButtonEndpoint {
             handle,
             file,
             detached,
+            reset_data0: !profile.interrupt_toggle_fixed,
         };
         let mut report = [0; 255];
         let len = endpoint.handle.read_control(
@@ -705,6 +813,7 @@ impl ButtonEndpoint {
     }
 }
 
+#[cfg(target_os = "linux")]
 trait InterruptInput {
     fn read_packet(&self, data: &mut [u8], timeout: Duration) -> Result<Option<usize>>;
     fn reset_toggle(&self) -> Result<()>;
@@ -712,6 +821,7 @@ trait InterruptInput {
 
 // xHCI requires the endpoint queue to be empty while resetting DATA0. Synchronous
 // interrupt reads leave exactly that window; rearm before submitting the next URB.
+#[cfg(target_os = "linux")]
 fn rearmed_read(
     input: &impl InterruptInput,
     data: &mut [u8],
@@ -724,22 +834,29 @@ fn rearmed_read(
     Ok(read)
 }
 
+#[cfg(target_os = "linux")]
 fn drain_releases(input: &impl InterruptInput) -> Result<()> {
     let mut data = [0; 64];
+    drain_button_events(|timeout| {
+        rearmed_read(input, &mut data, timeout)
+            .map(|read| read.map(|len| decode_button(&data[..len])))
+    })
+}
+
+fn drain_button_events(
+    mut read: impl FnMut(Duration) -> Result<Option<Option<char>>>,
+) -> Result<()> {
     for _ in 0..64 {
-        let Some(len) = rearmed_read(input, &mut data, Duration::from_millis(50))? else {
-            return Ok(());
-        };
-        // Direct USB exposes idle reports (including zero-length packets)
-        // that hidraw does not pass to the application. An idle report means
-        // the previous session has no pending CUSTOM release here.
-        if decode_button(&data[..len]).is_none() {
+        // Both transports can expose neutral packets. They end the old session
+        // just like an idle timeout; requiring silence can prevent arming forever.
+        if !matches!(read(Duration::from_millis(50))?, Some(Some(_))) {
             return Ok(());
         }
     }
     Err(error("The SC3 kept sending stale CUSTOM release events"))
 }
 
+#[cfg(target_os = "linux")]
 impl InterruptInput for ButtonEndpoint {
     fn read_packet(&self, data: &mut [u8], timeout: Duration) -> Result<Option<usize>> {
         loop {
@@ -753,6 +870,11 @@ impl InterruptInput for ButtonEndpoint {
     }
 
     fn reset_toggle(&self) -> Result<()> {
+        // LIN2 preserves the peripheral toggle. Resetting only the host on that
+        // firmware would discard every other report. Legacy CBTN keeps its fix.
+        if !self.reset_data0 {
+            return Ok(());
+        }
         // Linux Mint x86-64 / generic ioctl ABI: _IOR('U', 3, unsigned int).
         // USBDEVFS_RESETEP is host-side only, not RESET_DEVICE or CLEAR_HALT.
         const RESET_EP: libc::c_ulong = 0x8004_5503;
@@ -770,6 +892,7 @@ impl InterruptInput for ButtonEndpoint {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for ButtonEndpoint {
     fn drop(&mut self) {
         let _ = self.handle.release_interface(CBTN_INTERFACE);
@@ -789,7 +912,14 @@ impl DirectButtons {
     pub fn collect(&self, mut event: impl FnMut(char)) -> Result<()> {
         for _ in 0..64 {
             match self.rx.try_recv() {
-                Ok(result) => event(result?),
+                Ok(result) => {
+                    let button = result?;
+                    crate::trace::record(
+                        "DirectButtons.collect",
+                        || serde_json::json!({"button": button}),
+                    );
+                    event(button);
+                }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     return Err(error("The SC3 USB button reader stopped"))
@@ -809,8 +939,10 @@ impl Drop for DirectButtons {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct Buttons(File);
 
+#[cfg(target_os = "linux")]
 impl Buttons {
     pub fn open(device: &Device) -> Result<Self> {
         let (path, _) = find_hidraw(device)
@@ -884,13 +1016,19 @@ pub fn decode_button(report: &[u8]) -> Option<char> {
 
 pub fn friendly(err: &Error) -> String {
     match err {
-        Error::Usb(rusb::Error::Access) => {
+        #[cfg(target_os = "linux")]
+        Error::Usb(UsbError::Access) => {
             "USB access is missing. Install the project udev rule and reconnect the SC3.".into()
         }
+        #[cfg(target_os = "linux")]
         Error::Io(err) if err.kind() == ErrorKind::PermissionDenied => {
             "Device access is missing. Check the project udev rule and reconnect the SC3.".into()
         }
-        Error::Usb(rusb::Error::Busy) => {
+        #[cfg(windows)]
+        Error::Usb(UsbError::Access) => {
+            "USB access is denied. Close other SC3 software and reconnect the mixer.".into()
+        }
+        Error::Usb(UsbError::Busy) => {
             "The SC3 control interface is busy. Close other mixer software and reconnect.".into()
         }
         _ => err.to_string(),
@@ -900,6 +1038,88 @@ pub fn friendly(err: &Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn button_status_is_one_validated_snapshot_and_never_changes_shortcut_mode() {
+        struct Snapshot {
+            reads: usize,
+            writes: usize,
+            reply: Vec<u8>,
+        }
+        impl Reports for Snapshot {
+            fn output(&mut self, report: &[u8; 256], _: Duration) -> Result<()> {
+                assert_eq!(*report, padded(b"\xa5\x5a\xfc\x01\x02\x16"));
+                self.writes += 1;
+                Ok(())
+            }
+            fn input(&mut self, _: Duration) -> Result<Vec<u8>> {
+                self.reads += 1;
+                Ok(self.reply.clone())
+            }
+            fn set_feature(&mut self, _: &[u8; 8]) -> Result<()> {
+                panic!("unexpected feature")
+            }
+            fn get_feature(&mut self) -> Result<Vec<u8>> {
+                panic!("unexpected feature")
+            }
+        }
+        let mut reply = padded(b"SC3R\x11\x15\x01\x00");
+        reply[0x10..0x19].copy_from_slice(b"CBTN\x04\x13\xfe\xff\x01");
+        let mut link = Snapshot {
+            reads: 0,
+            writes: 0,
+            reply: reply.to_vec(),
+        };
+        for counter in [65534, 65535, 0, 1] {
+            link.reply[0x16..0x18].copy_from_slice(&u16::to_le_bytes(counter));
+            assert_eq!(
+                button_status(&mut link).unwrap(),
+                ButtonStatus {
+                    counter,
+                    button: Some('A'),
+                    enabled: true
+                }
+            );
+        }
+        assert_eq!((link.reads, link.writes), (4, 4));
+        link.reply[0x18] = 0;
+        assert!(!button_status(&mut link).unwrap().enabled);
+        for len in 0..0x19 {
+            assert!(ButtonStatus::parse(&reply[..len]).is_none());
+        }
+        for offset in [0, 4, 5, 0x10, 0x14, 0x18] {
+            let mut bad = reply;
+            bad[offset] = 0xff;
+            assert!(ButtonStatus::parse(&bad).is_none());
+        }
+        link.reply = vec![0; 256];
+        assert!(button_status(&mut link).is_err());
+        assert_eq!(
+            (link.reads, link.writes),
+            (6, 6),
+            "no diagnostic polling/retry loop"
+        );
+    }
+
+    #[test]
+    fn startup_drain_stops_at_idle_and_bounds_a_continuous_stale_queue() {
+        use std::collections::VecDeque;
+        for idle in [None, Some(None)] {
+            let mut queue =
+                VecDeque::from([Some(Some('A')), Some(Some('A')), idle, Some(Some('D'))]);
+            drain_button_events(|_| Ok(queue.pop_front().unwrap())).unwrap();
+            assert_eq!(queue.pop_front(), Some(Some(Some('D'))));
+        }
+        let mut reads = 0;
+        assert!(drain_button_events(|_| {
+            reads += 1;
+            Ok(Some(Some('A')))
+        })
+        .is_err());
+        assert_eq!(reads, 64);
+        assert!(drain_button_events(|_| Err(UsbError::NoDevice.into())).is_err());
+    }
+    #[cfg(target_os = "linux")]
     use std::{
         cell::{Cell, RefCell},
         collections::VecDeque,
@@ -908,6 +1128,7 @@ mod tests {
     };
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn several_releases_of_the_same_button_are_forwarded_as_separate_events() {
         let (device, receiver) = UnixDatagram::pair().unwrap();
         receiver.set_nonblocking(true).unwrap();
@@ -922,12 +1143,14 @@ mod tests {
         assert_eq!(events, ['A', 'A', 'D', 'A']);
     }
 
+    #[cfg(target_os = "linux")]
     struct Data0Sender {
         queue: RefCell<VecDeque<u8>>,
         expects_data1: Cell<bool>,
         resets: Cell<u32>,
     }
 
+    #[cfg(target_os = "linux")]
     impl InterruptInput for Data0Sender {
         fn read_packet(&self, data: &mut [u8], _: Duration) -> Result<Option<usize>> {
             let Some(byte) = self.queue.borrow_mut().pop_front() else {
@@ -950,6 +1173,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn repeated_data0_reports_survive_endpoint_rearming() {
         let sender = Data0Sender {
             queue: RefCell::new(VecDeque::from([19, 19, 13, 19])),
@@ -972,6 +1196,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn startup_drain_does_not_wait_for_a_timeout_on_neutral_reports() {
         let mut queue = VecDeque::from([19, 13]);
         queue.extend(std::iter::repeat_n(0, 100));

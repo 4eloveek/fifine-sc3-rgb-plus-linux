@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use crate::windows::Process as Child;
 use crate::{
     error,
     firmware::{self, Package, Target},
@@ -10,16 +12,21 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(any(target_os = "linux", test))]
+use std::env;
 use std::{
     collections::BTreeMap,
-    env, fs,
+    fs,
     io::{self, BufRead, Write},
-    os::{fd::AsRawFd, unix::fs::PermissionsExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+#[cfg(target_os = "linux")]
+use std::{
+    os::{fd::AsRawFd, unix::fs::PermissionsExt},
+    process::{Child, Command, Stdio},
 };
 
 const FRAME: Duration = Duration::from_millis(34);
@@ -100,13 +107,13 @@ fn retryable_control(err: &Error) -> bool {
     matches!(
         err,
         Error::Usb(
-            rusb::Error::Access
-                | rusb::Error::Busy
-                | rusb::Error::NoDevice
-                | rusb::Error::Io
-                | rusb::Error::Interrupted
-                | rusb::Error::Timeout
-                | rusb::Error::Pipe
+            usb::UsbError::Access
+                | usb::UsbError::Busy
+                | usb::UsbError::NoDevice
+                | usb::UsbError::Io
+                | usb::UsbError::Interrupted
+                | usb::UsbError::Timeout
+                | usb::UsbError::Pipe
         )
     )
 }
@@ -128,21 +135,33 @@ pub struct Action {
 
 impl Action {
     fn is_desktop(&self) -> bool {
-        self.path.extension().is_some_and(|ext| ext == "desktop")
+        cfg!(target_os = "linux") && self.path.extension().is_some_and(|ext| ext == "desktop")
     }
 
     fn check(&self) -> Result<()> {
         if !self.path.is_absolute() || !self.path.is_file() {
             return Err(error(
-                "Choose an existing Linux application or executable by its full path",
+                "Choose an existing application or executable by its full path",
             ));
         }
+        #[cfg(target_os = "linux")]
         if !self.is_desktop() && self.path.metadata()?.permissions().mode() & 0o111 == 0 {
             return Err(error("The chosen file is not executable"));
+        }
+        #[cfg(windows)]
+        if !self
+            .path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("lnk"))
+        {
+            return Err(error(
+                "Choose a Windows application (.exe) or shortcut (.lnk)",
+            ));
         }
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     fn launch(&self) -> Result<Child> {
         self.check()?;
         let mut command = if self.is_desktop() {
@@ -157,6 +176,12 @@ impl Action {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?)
+    }
+
+    #[cfg(windows)]
+    fn launch(&self) -> Result<Child> {
+        self.check()?;
+        crate::windows::launch(&self.path)
     }
 }
 
@@ -231,6 +256,9 @@ impl Default for Settings {
 }
 
 fn config_home() -> PathBuf {
+    #[cfg(windows)]
+    return crate::windows::config_home();
+    #[cfg(target_os = "linux")]
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"))
@@ -243,10 +271,14 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(parent)?;
     let temp = path.with_extension("tmp");
     fs::write(&temp, bytes)?;
+    #[cfg(target_os = "linux")]
     fs::rename(&temp, path)?;
+    #[cfg(windows)]
+    crate::windows::replace_file(&temp, path)?;
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn desktop_word(value: &Path) -> Result<String> {
     let path = value
         .to_str()
@@ -269,6 +301,7 @@ fn desktop_word(value: &Path) -> Result<String> {
     Ok(format!("\"{escaped}\""))
 }
 
+#[cfg(target_os = "linux")]
 fn autostart(
     path: &Path,
     enabled: bool,
@@ -301,6 +334,17 @@ fn autostart(
     };
     let text = format!("[Desktop Entry]\nType=Application\nName=FIFINE SC3 RGB+\nExec={program}{args} --start-hidden\n{workdir}Terminal=false\nX-GNOME-Autostart-enabled=true\n");
     atomic_write(path, text.as_bytes())
+}
+
+#[cfg(windows)]
+fn autostart(
+    _: &Path,
+    enabled: bool,
+    python: Option<&Path>,
+    project: Option<&Path>,
+    launcher: Option<&Path>,
+) -> Result<()> {
+    crate::windows::autostart(enabled, python, project, launcher)
 }
 
 #[derive(Deserialize)]
@@ -340,6 +384,7 @@ enum Request {
     TestAction {
         button: char,
     },
+    CheckButtonInput,
     SetShortcuts {
         enabled: bool,
     },
@@ -372,6 +417,12 @@ enum Request {
 }
 
 fn send(event: Value) {
+    if matches!(
+        event["type"].as_str(),
+        Some("state" | "button" | "action_result" | "button_diagnostic" | "error" | "note")
+    ) {
+        crate::trace::record("json.send", || event.clone());
+    }
     let mut stdout = io::stdout().lock();
     let _ = serde_json::to_writer(&mut stdout, &event);
     let _ = writeln!(stdout);
@@ -492,7 +543,7 @@ impl Runtime {
                 "device": self.cur_device, "connected": self.cur_device.is_some() || self.demo,
                 "profile": profile, "rgb": profile.is_some_and(Profile::supports_rgb) && !self.rgb_disabled,
                 "shortcuts_active": self.active_shortcuts, "recovery": recovery,
-                "button_transport": self.raw_buttons.is_some().then_some("direct_usb"),
+                "button_transport": self.raw_buttons.is_some().then_some(if cfg!(windows) { "windows_hid" } else { "direct_usb" }),
                 "shortcut_problem": self.shortcut_retry.problem,
                 "lighting_stopped": self.lighting_stopped,
                 "zone_count": if self.can_test_zones() { ZONE_COUNT } else { 0 },
@@ -502,7 +553,11 @@ impl Runtime {
                 "line_in_problem": self.line_in_problem,
                 "update": rgb_available && !zones,
                 "restore": self.can_prepare(Target::Stock),
-                "zones_install": self.can_prepare(Target::RgbZones),
+                "zones_install": self.can_prepare(Target::RgbZones)
+                    && !profile.is_some_and(|p| p.interrupt_toggle_fixed),
+                "cbtn_repair": self.can_prepare(Target::RgbZonesCbtn),
+                "cbtn_rollback": self.can_prepare(Target::RgbZones)
+                    && profile.is_some_and(|p| p.interrupt_toggle_fixed),
                 "zones_rollback": rgb_available && zones,
                 "detail": self.detail,
             },
@@ -570,6 +625,7 @@ impl Runtime {
                 cbtn: 4,
                 buttons: true,
                 line_in_route: Some(self.settings.line_in_route),
+                interrupt_toggle_fixed: true,
             });
             self.detail = "Demo device · simulated USB".into();
             self.active_shortcuts = self.settings.shortcuts;
@@ -648,11 +704,9 @@ impl Runtime {
     }
 
     fn apply_line_in_route(&mut self, route: LineInRoute) -> Result<()> {
-        let profile = self
-            .profile
-            .as_mut()
-            .filter(|p| p.supports_line_in())
-            .ok_or_else(|| error("Connect an SC3 with Line In routing firmware"))?;
+        if !self.profile.as_ref().is_some_and(Profile::supports_line_in) {
+            return Err(error("Connect an SC3 with Line In routing firmware"));
+        }
         if !self.demo {
             let connection = self
                 .connection
@@ -660,10 +714,32 @@ impl Runtime {
                 .ok_or_else(|| error("SC3 control is unavailable"))?;
             let applied = usb::set_line_in_route(connection, route);
             self.line_in_problem = applied.as_ref().err().map(usb::friendly);
+            if let Err(err) = &applied {
+                self.control_error(err);
+            }
             applied?;
         }
-        profile.line_in_route = Some(route);
+        self.profile
+            .as_mut()
+            .expect("verified profile")
+            .line_in_route = Some(route);
         Ok(())
+    }
+
+    fn control_error(&mut self, err: &Error) {
+        if retryable_control(err) {
+            // RGB and Line In share the control handle with shortcut setup.
+            // Recover a transient failure even when shortcuts are disabled.
+            self.raw_buttons = None;
+            self.active_shortcuts = false;
+            self.rgb_disabled = true;
+            self.connection = None;
+            self.button_flash = None;
+            self.last_frame = None;
+            self.detail = usb::friendly(err);
+            self.control_retry
+                .defer(Instant::now(), self.detail.clone());
+        }
     }
 
     fn configure_shortcuts(&mut self) -> Result<()> {
@@ -700,8 +776,8 @@ impl Runtime {
         else {
             return Ok(());
         };
-        // Claim and verify just MI_03. The endpoint must be ready to accept
-        // DATA0 before we arm the firmware's shortcut mode.
+        // Open and verify MI_03 before arming the firmware's shortcut mode.
+        // The Linux transport also prepares its host-side DATA0 sequence.
         let endpoint = ButtonEndpoint::open(device, profile)?;
         usb::shortcut_mode(connection, false)?;
         self.shortcut_mode_owned = false;
@@ -771,6 +847,12 @@ impl Runtime {
     }
 
     fn pad(&mut self, button: char) {
+        crate::trace::record("Runtime.pad", || {
+            json!({
+                "button": button, "shortcuts_active": self.active_shortcuts,
+                "shortcuts": self.settings.shortcuts, "action": self.settings.actions.get(&button),
+            })
+        });
         if !matches!(button, 'A' | 'B' | 'C' | 'D') || !self.active_shortcuts {
             return;
         }
@@ -790,6 +872,12 @@ impl Runtime {
     }
 
     fn run_action(&mut self, button: char) -> Result<()> {
+        crate::trace::record("Runtime.run_action", || {
+            json!({
+                "button": button, "next_attempt": self.next_attempt.saturating_add(1),
+                "action": self.settings.actions.get(&button), "demo": self.demo,
+            })
+        });
         if !matches!(button, 'A'..='D') {
             return Err(error("Invalid CUSTOM button"));
         }
@@ -892,6 +980,7 @@ impl Runtime {
             };
             if let Some(Err(err)) = write {
                 self.rgb_disabled = true;
+                self.control_error(&err);
                 note(usb::friendly(&err));
                 self.state();
             }
@@ -941,6 +1030,34 @@ impl Runtime {
         }
     }
 
+    fn check_button_input(&mut self) -> Result<()> {
+        let snapshot = if self.demo {
+            usb::ButtonStatus {
+                counter: self.button_counts.iter().sum::<u64>() as u16,
+                button: None,
+                enabled: self.active_shortcuts,
+            }
+        } else {
+            if !self.profile.as_ref().is_some_and(Profile::current) {
+                return Err(error("Connect an SC3 with verified CBTN v4 firmware"));
+            }
+            let connection = self
+                .connection
+                .as_mut()
+                .ok_or_else(|| error("SC3 control is unavailable"))?;
+            usb::button_status(connection)?
+        };
+        // Account for events already delivered by the reader. The snapshot's
+        // last-key field is never passed to pad(): repeated snapshots cannot launch.
+        self.tick();
+        send(
+            json!({"type":"button_diagnostic", "counter":snapshot.counter,
+            "button":snapshot.button, "enabled":snapshot.enabled,
+            "received":self.button_counts.iter().sum::<u64>()}),
+        );
+        Ok(())
+    }
+
     fn check_updates(&self) {
         let tx = self.update_tx.clone();
         thread::spawn(move || {
@@ -951,7 +1068,7 @@ impl Runtime {
                     .and_then(Value::as_str)
                     .ok_or_else(|| error("Release has no version"))?;
                 Ok(format!(
-                    "Upstream RGB+ {tag} · this Linux port is updated separately"
+                    "Upstream RGB+ {tag} · this application is updated separately"
                 ))
             });
             let _ = tx.send(json!({"type":"update_check","detail":result.unwrap_or_else(|err| err.to_string())}));
@@ -1002,7 +1119,7 @@ impl Runtime {
         if self.cur_device.as_ref() != Some(&device) {
             return Err(error("The selected SC3 changed during preparation"));
         }
-        let mut io = firmware::Linux;
+        let mut io = firmware::System;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -1178,6 +1295,7 @@ impl Runtime {
                 self.state();
             }
             Request::TestAction { button } => self.run_action(button)?,
+            Request::CheckButtonInput => self.check_button_input()?,
             Request::SetShortcuts { enabled } => {
                 self.settings.shortcuts = enabled;
                 self.save()?;
@@ -1259,9 +1377,12 @@ pub fn serve(demo: bool) -> Result<()> {
             .truncate(false)
             .open(config.join("controller.lock"))?;
         // The lock is released by the kernel if the process exits.
+        #[cfg(target_os = "linux")]
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(error("Another FIFINE SC3 RGB+ instance is running"));
         }
+        #[cfg(windows)]
+        crate::windows::lock(&lock)?;
         Some(lock)
     };
     let (tx, rx) = mpsc::channel();
@@ -1283,6 +1404,9 @@ pub fn serve(demo: bool) -> Result<()> {
     loop {
         match rx.recv_timeout(Duration::from_millis(15)) {
             Ok(line) => {
+                if !line.contains("\"preview\"") {
+                    crate::trace::record("json.receive", || json!({"request": line}));
+                }
                 let request = serde_json::from_str::<Request>(&line);
                 let firmware_operation = matches!(
                     request,
@@ -1326,6 +1450,48 @@ pub fn serve(demo: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_control_errors_reconnect_without_requiring_shortcuts_or_a_new_device_path() {
+        for shortcuts in [true, false] {
+            let mut runtime = Runtime::new(env::temp_dir(), true);
+            runtime.settings.shortcuts = shortcuts;
+            runtime.active_shortcuts = shortcuts;
+            runtime.draft.color = [3, 7, 19];
+            runtime.settings.line_in_route = LineInRoute::Headphones;
+            runtime.last_frame = Some(LightingFrame::Global([3, 7, 19]));
+            runtime.control_error(&usb::UsbError::Io.into());
+            assert!(!runtime.active_shortcuts && runtime.rgb_disabled);
+            assert!(runtime.connection.is_none() && runtime.last_frame.is_none());
+            assert!(runtime
+                .control_retry
+                .due(Instant::now() + Duration::from_secs(1)));
+            assert_eq!(runtime.draft.color, [3, 7, 19]);
+            assert_eq!(runtime.settings.line_in_route, LineInRoute::Headphones);
+            assert_eq!(runtime.settings.shortcuts, shortcuts);
+        }
+    }
+
+    #[test]
+    fn shortcut_reader_failure_clears_active_state_and_allows_a_new_session() {
+        let mut runtime = Runtime::new(env::temp_dir(), true);
+        runtime.settings.shortcuts = true;
+        runtime.configure_shortcuts().unwrap();
+        runtime.pad('A');
+        runtime.pad('A');
+        assert_eq!(runtime.button_counts, [2, 0, 0, 0]);
+        runtime.shortcut_error(usb::UsbError::NoDevice.into());
+        runtime.pad('A');
+        assert_eq!(runtime.button_counts, [2, 0, 0, 0]);
+        assert!(!runtime.active_shortcuts && runtime.shortcut_retry.at.is_some());
+        runtime.configure_shortcuts().unwrap();
+        runtime.pad('A');
+        assert_eq!(runtime.button_counts, [3, 0, 0, 0]);
+        runtime.settings.shortcuts = false;
+        runtime.configure_shortcuts().unwrap();
+        runtime.pad('D');
+        assert_eq!(runtime.button_counts, [3, 0, 0, 0]);
+    }
 
     #[test]
     fn language_and_line_in_have_legacy_defaults_and_survive_a_settings_reload() {
@@ -1413,6 +1579,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn installed_autostart_uses_the_stable_launcher_and_can_be_removed() {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1433,6 +1600,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn desktop_launch_can_be_repeated_and_reports_a_missing_exec() {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
