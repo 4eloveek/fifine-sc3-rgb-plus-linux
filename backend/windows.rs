@@ -322,10 +322,14 @@ mod tests {
         let workdir = path.join("Рабочая папка");
         fs::create_dir_all(&workdir).unwrap();
         let shortcut = path.join("Sample Shortcut.lnk");
+        // WSH's Save fails for a non-ASCII shortcut filename on hosted Windows.
+        // Create it in the temp root, then move it to the Unicode path tested below.
+        let shortcut_staging =
+            env::temp_dir().join(format!("sc3 launch shortcut {}.lnk", std::process::id()));
         let script = path.join("shortcut.vbs");
         let source = format!(
             "Set shell = CreateObject(\"WScript.Shell\")\r\nSet link = shell.CreateShortcut(\"{}\")\r\nlink.TargetPath = \"{}\"\r\nlink.Arguments = \"/d /c echo SC3>>launches.txt\"\r\nlink.WorkingDirectory = \"{}\"\r\nlink.WindowStyle = 7\r\nlink.Save\r\n",
-            shortcut.display(), system.join("cmd.exe").display(), workdir.display()
+            shortcut_staging.display(), system.join("cmd.exe").display(), workdir.display()
         );
         let bytes: Vec<_> = std::iter::once(0xfeffu16)
             .chain(source.encode_utf16())
@@ -344,9 +348,10 @@ mod tests {
             "cscript failed to create the test shortcut; stdout: {stdout}; stderr: {stderr}"
         );
         assert!(
-            shortcut.is_file(),
+            shortcut_staging.is_file(),
             "cscript exited successfully without creating the test shortcut; stdout: {stdout}; stderr: {stderr}"
         );
+        fs::rename(&shortcut_staging, &shortcut).unwrap();
         for target in [&exe, &shortcut] {
             for attempt in 1..=3 {
                 let mut process = launch(target).unwrap();
