@@ -319,8 +319,9 @@ mod tests {
         // whoami exits successfully without opening a UI or starting a user app.
         let exe = path.join("Sample App.exe");
         fs::copy(system.join("whoami.exe"), &exe).unwrap();
-        let workdir = path.join("Рабочая папка");
-        fs::create_dir_all(&workdir).unwrap();
+        let workdir = env::temp_dir();
+        let marker_name = format!("sc3-launches-{}.txt", std::process::id());
+        let launch_log = workdir.join(&marker_name);
         let shortcut = path.join("Sample Shortcut.lnk");
         // WSH's Save fails for a non-ASCII shortcut filename on hosted Windows.
         // Create it in the temp root, then move it to the Unicode path tested below.
@@ -328,8 +329,8 @@ mod tests {
             env::temp_dir().join(format!("sc3 launch shortcut {}.lnk", std::process::id()));
         let script = path.join("shortcut.vbs");
         let source = format!(
-            "Set shell = CreateObject(\"WScript.Shell\")\r\nSet link = shell.CreateShortcut(\"{}\")\r\nlink.TargetPath = \"{}\"\r\nlink.Arguments = \"/d /c echo SC3>>launches.txt\"\r\nlink.WorkingDirectory = \"{}\"\r\nlink.WindowStyle = 7\r\nlink.Save\r\n",
-            shortcut_staging.display(), system.join("cmd.exe").display(), workdir.display()
+            "Set shell = CreateObject(\"WScript.Shell\")\r\nSet link = shell.CreateShortcut(\"{}\")\r\nlink.TargetPath = \"{}\"\r\nlink.Arguments = \"/d /c echo SC3>>{}\"\r\nlink.WorkingDirectory = \"{}\"\r\nlink.WindowStyle = 7\r\nlink.Save\r\n",
+            shortcut_staging.display(), system.join("cmd.exe").display(), marker_name, workdir.display()
         );
         let bytes: Vec<_> = std::iter::once(0xfeffu16)
             .chain(source.encode_utf16())
@@ -368,7 +369,7 @@ mod tests {
                     // Shell activation may return no process handle for a .lnk.
                     // Observe its actual effect, including arguments and cwd.
                     let recorded = target != &shortcut
-                        || fs::read_to_string(workdir.join("launches.txt")).is_ok_and(|text| {
+                        || fs::read_to_string(&launch_log).is_ok_and(|text| {
                             text.lines().filter(|line| *line == "SC3").count() == attempt
                         });
                     if finished && recorded {
@@ -378,13 +379,14 @@ mod tests {
                         Instant::now() < deadline,
                         "Launched helper did not finish: target={}, attempt={attempt}, process_finished={finished}, shortcut_recorded={recorded}, output={:?}",
                         target.display(),
-                        fs::read_to_string(workdir.join("launches.txt")).ok()
+                        fs::read_to_string(&launch_log).ok()
                     );
                     thread::sleep(Duration::from_millis(10));
                 }
             }
         }
         fs::remove_file(exe).unwrap();
+        let _ = fs::remove_file(launch_log);
         assert!(launch(&path.join("Sample App.exe")).is_err());
         fs::remove_dir_all(path).unwrap();
     }
