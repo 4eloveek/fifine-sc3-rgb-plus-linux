@@ -333,16 +333,20 @@ mod tests {
             .collect();
         fs::write(&script, bytes).unwrap();
         let created = Command::new(system.join("cscript.exe"))
-            .args(["//B", "//NoLogo"])
+            .arg("//NoLogo")
             .arg(&script)
             .output()
             .unwrap();
+        let stdout = String::from_utf8_lossy(&created.stdout);
+        let stderr = String::from_utf8_lossy(&created.stderr);
         assert!(
             created.status.success(),
-            "{}",
-            String::from_utf8_lossy(&created.stderr)
+            "cscript failed to create the test shortcut; stdout: {stdout}; stderr: {stderr}"
         );
-        assert!(shortcut.is_file());
+        assert!(
+            shortcut.is_file(),
+            "cscript exited successfully without creating the test shortcut; stdout: {stdout}; stderr: {stderr}"
+        );
         for target in [&exe, &shortcut] {
             for attempt in 1..=3 {
                 let mut process = launch(target).unwrap();
