@@ -316,9 +316,9 @@ mod tests {
         let path = env::temp_dir().join(format!("sc3 launch Ярлык {}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         let system = std::path::PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32");
-        // rundll32 without arguments exits successfully; no user app is started.
+        // whoami exits successfully without opening a UI or starting a user app.
         let exe = path.join("Sample App.exe");
-        fs::copy(system.join("rundll32.exe"), &exe).unwrap();
+        fs::copy(system.join("whoami.exe"), &exe).unwrap();
         let workdir = path.join("Рабочая папка");
         fs::create_dir_all(&workdir).unwrap();
         let shortcut = path.join("Sample Shortcut.lnk");
@@ -374,7 +374,12 @@ mod tests {
                     if finished && recorded {
                         break;
                     }
-                    assert!(Instant::now() < deadline, "Launched helper did not finish");
+                    assert!(
+                        Instant::now() < deadline,
+                        "Launched helper did not finish: target={}, attempt={attempt}, process_finished={finished}, shortcut_recorded={recorded}, output={:?}",
+                        target.display(),
+                        fs::read_to_string(workdir.join("launches.txt")).ok()
+                    );
                     thread::sleep(Duration::from_millis(10));
                 }
             }
