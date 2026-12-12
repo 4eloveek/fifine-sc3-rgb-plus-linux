@@ -59,6 +59,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify published LIN1 and LIN2 images without USB
+        run: |
+          target/release/sc3-rgb-backend.exe verify-image rgb-zones
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          target/release/sc3-rgb-backend.exe verify-image rgb-zones-cbtn
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Qt and Rust demo
         env:
           QT_QPA_PLATFORM: offscreen

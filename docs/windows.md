@@ -86,7 +86,7 @@ Qt/Rust demo now pass. Hardware tracing confirms a different boundary: only the
 first CUSTOM release reaches ReadFile; firmware counters continue increasing.
 Reopening the HID handle does not restore delivery; a physical reconnect permits
 one more event. The received event and Test App both launch the assigned shortcut
-successfully. See [physical evidence and the experimental LIN2 candidate](cbtn-windows.md).
+successfully. See [physical evidence and the LIN2 firmware details](cbtn-windows.md).
 After explicit authorization, LIN2 was flashed and verified on the same physical
 port. It restores repeated events: 29 physical A–D releases reached the app,
 22 assigned launches succeeded, including after a two-minute pause, shortcut
@@ -94,10 +94,10 @@ disable/re-enable and USB reconnect. The user confirmed normal audio and lightin
 One initial updater timeout left FlashBoot available; a subsequent complete,
 verified session succeeded. Its exact timeout cause remains unresolved; operation
 context logging and recovery from the associated bootloader are now available.
-The standard RGB Zones image remains LIN1; LIN2 is still an experimental firmware
-repair. It has now been physically validated on Windows 10 and Linux Mint 22.3.
-Linux package revision `0.3.1-2` recognizes LIN2 and preserves its interrupt toggle;
-the older `0.3.1-1` Linux package does not and must not be used with that firmware.
+LIN2 is the recommended RGB Zones image and has been physically validated on
+Windows 10 and Linux Mint 22.3. LIN1 remains available as a rollback. Linux package
+revision `0.3.1-2` recognizes LIN2 and preserves its interrupt toggle; the older
+`0.3.1-1` package does not and must be updated before installing LIN2.
 
 The first physical Windows 10 trial detected the mixer but stopped with
 `Invalid Windows HID report length or report ID`. The control transport now

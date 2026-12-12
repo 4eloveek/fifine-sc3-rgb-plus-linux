@@ -1,4 +1,4 @@
-# CUSTOM A–D: физическая Windows 10 и кандидат LIN2
+# CUSTOM A–D: LIN2 на Windows 10 и Linux Mint
 
 ## Наблюдения 12 декабря 2026
 
@@ -42,7 +42,7 @@ CLRDATATOG (`0x0040`). Сброс DATA toggle при каждой interrupt-от
 восстановились (результаты ниже). Штатный Windows HID не предоставляет аналог
 Linux `USBDEVFS_RESETEP`; переоткрытие reader до исправления не помогало.
 
-## Экспериментальный кандидат
+## Образ LIN2
 
 - База: утверждённая RGB Zones + Line In, SHA-256
   `6ceff322b51ae08bdd0b42b419354d8135cc9d7e97e1477d4d46b3cb6bef30c7`.
@@ -52,7 +52,7 @@ Linux `USBDEVFS_RESETEP`; переоткрытие reader до исправле�
   сохраняют `0x6048 → 0x6041`, ограничение длины 192 байта и прежний FIFO writer.
 - Маркер `LIN1` заменён на `LIN2` одной инструкцией по адресу `0x113d8`;
   `RZ12`, CBTN v4 и байт маршрута `0x24` сохраняются.
-- Кандидат: 1 726 821 байт, SHA-256
+- Готовый LIN2 образ: 1 726 821 байт, SHA-256
   `10af01dc6cdf7cb089108cc1c0cb6bc741ac73907c30cd731d9dcdfe7fdd3cd3`, CRC16 `0x3964`.
   Локальный файл: `build/cbtn-investigation/RGB-Zones-CBTN-LIN2.mva`.
 
@@ -66,18 +66,23 @@ Linux `USBDEVFS_RESETEP`; переоткрытие reader до исправле�
 .\.venv-windows\Scripts\python.exe -B tests/check_cbtn_interrupt.py RGB-Zones-Line-In.mva --study C:\path\to\dank0i-sc3
 ```
 
-Rust применяет отдельную XOR-дельту к проверенной базе и требует тот же SHA-256.
-`verify-image rgb-zones-cbtn [file]` только проверяет/готовит файл. Эксперимент
-доступен в **Настройки → Устранение неполадок → Выбрать файл исправления CUSTOM**;
-обычная установка RGB Zones продолжает выбирать LIN1. Перед записью остаётся
-явное подтверждение. После переподключения на исходном порту требуется LIN2;
-ответ LIN1 считается неуспешной проверкой. Доступен возврат к LIN1 и RGB+ 1.5.
-Linux отключает прежний host-only reset для профиля LIN2, поскольку он нарушил
-бы уже правильное чередование.
+Готовые образы LIN1 и LIN2 опубликованы в [GitHub Release проекта](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1-1):
 
-Опубликованное Linux-приложение v0.3.1 не распознаёт LIN2 и продолжает сбрасывать
-host toggle. С новой прошивкой используйте обновлённый бэкенд из текущих исходников;
-его сборка и проверка на физическом Linux ещё необходимы.
+| Вариант | Asset | SHA-256 |
+| --- | --- | --- |
+| LIN1 — откат | `SC3-RGB-Zones-LIN1.mva` | `6ceff322b51ae08bdd0b42b419354d8135cc9d7e97e1477d4d46b3cb6bef30c7` |
+| LIN2 — основной | `SC3-RGB-Zones-LIN2.mva` | `10af01dc6cdf7cb089108cc1c0cb6bc741ac73907c30cd731d9dcdfe7fdd3cd3` |
+
+Приложение скачивает готовый MVA, а Rust проверяет SHA-256, размер, CRC и
+структуру до запроса на запись. **Settings → Updates** устанавливает LIN2 из
+RGB+ 1.5, прежней RGB Zones или LIN1; **Settings → Troubleshooting → Restore RGB Zones (LIN1)**
+выполняет откат. **Choose LIN2 File…** принимает локальный LIN2 MVA. Запись
+остаётся за явным подтверждением пользователя; после перезапуска на исходном
+USB-порту программа проверяет `RZ12`, `LIN2`, Line In и CBTN v4.
+
+Обновлённый Linux backend распознаёт LIN2 и не выполняет host-only reset,
+который нарушил бы правильное чередование DATA0/DATA1. Старые пакеты `0.3.1-1`
+нужно обновить перед использованием LIN2.
 
 ## Запись и аппаратная проверка LIN2
 

@@ -900,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_probe_distinguishes_the_cbtn_candidate_and_preserves_line_in() {
+    fn windows_probe_distinguishes_lin2_and_preserves_line_in() {
         let mut link = ControlReplies {
             report_len: 257,
             transferred: 256,

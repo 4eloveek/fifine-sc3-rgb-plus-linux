@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sc3-rgb-plus-linux"
-version = "0.3.1"
+version = "0.3.2"
 description = "Native FIFINE SC3 RGB+ controller and firmware updater for Linux"
 readme = "README.md"
 requires-python = ">=3.10"

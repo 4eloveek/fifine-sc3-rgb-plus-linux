@@ -10,17 +10,17 @@ See [Windows support, installation and verification scope](docs/windows.md).
 
 ## Install a package (x86-64)
 
-Download a package from [release 0.3.1-1](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1-1), or see the [build instructions](packaging/README.md) for producing packages in `dist/`. Run the install command from the directory containing the corresponding file.
+Download a package from [release 0.3.2](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.2), or see the [build instructions](packaging/README.md) for producing packages in `dist/`. Run the install command from the directory containing the corresponding file.
 
 | Distribution | Install |
 | --- | --- |
-| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.1-2_amd64.deb` |
-| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.1-2.fc44.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.1-2.x86_64.rpm` |
-| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.1-2-x86_64.pkg.tar.zst` |
-| Windows 10 1809+, Windows 11 x64 | `sc3-rgb-plus-0.3.1-windows-preview-x64-Setup.exe` (portable ZIP also available) |
+| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.2-1_amd64.deb` |
+| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.2-1.fc44.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.2-1.x86_64.rpm` |
+| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.2-1-x86_64.pkg.tar.zst` |
+| Windows 10 1809+, Windows 11 x64 | `sc3-rgb-plus-0.3.2-windows-preview-x64-Setup.exe` (portable ZIP also available) |
 
-The Debian revision `-2` upgrades the earlier `0.3.1-1` package. Build the Arch-style package on the target distribution to match its system libraries. Linux system packages install the udev rule for SC3 and FlashBoot; unplug and reconnect the mixer after installing. Open **FIFINE SC3 RGB+** from the application menu, or run `sc3-rgb-plus --demo` to try it without a mixer. The default language is English; select **Русский** in **Settings → Language** to switch and save it.
+Version `0.3.2-1` upgrades the earlier `0.3.1` packages. Build the Arch-style package on the target distribution to match its system libraries. Linux system packages install the udev rule for SC3 and FlashBoot; unplug and reconnect the mixer after installing. Open **FIFINE SC3 RGB+** from the application menu, or run `sc3-rgb-plus --demo` to try it without a mixer. The default language is English; select **Русский** in **Settings → Language** to switch and save it.
 
 Windows users can run the Setup installer or extract the portable ZIP; Python and Rust are not required. Windows actions can launch `.exe` files and `.lnk` shortcuts. Firmware images are downloaded and validated separately and are not included in the Windows bundle.
 
@@ -29,9 +29,9 @@ Windows users can run the Setup installer or extract the portable ZIP; Python an
 The AppImage includes Python and PySide6 and runs on x86-64 Linux with glibc 2.34 or newer and the usual desktop libraries. It uses the system's `curl` for firmware downloads and `gio` for `.desktop` shortcuts.
 
 ```bash
-chmod +x sc3-rgb-plus-0.3.1-x86_64.AppImage
-./sc3-rgb-plus-0.3.1-x86_64.AppImage --demo
-./sc3-rgb-plus-0.3.1-x86_64.AppImage --install-desktop
+chmod +x sc3-rgb-plus-0.3.2-x86_64.AppImage
+./sc3-rgb-plus-0.3.2-x86_64.AppImage --demo
+./sc3-rgb-plus-0.3.2-x86_64.AppImage --install-desktop
 ```
 
 Run the image without arguments to connect to the mixer. `--install-desktop` adds a shortcut and icon for your user; run it again if you move the image. If FUSE is unavailable, run with `--appimage-extract-and-run --demo` to try it, or use `--appimage-extract` and run `squashfs-root/AppRun` from a permanent location for menu and login launches.
@@ -87,12 +87,12 @@ The same commands are available in **Settings → Troubleshooting → USB access
 
 ## Firmware
 
-- [RGB Zones](docs/rgb-zones.md) is the recommended firmware. On a mixer running regular RGB+ 1.5 with CBTN v4, select **Settings → Updates → Install RGB Zones**. On an older RGB Zones build, select **Update RGB Zones**. The app downloads the verified upstream image, applies the patch locally, and then asks for confirmation. **Choose RGB Zones File…** accepts the current image built separately.
+- [RGB Zones LIN2](docs/rgb-zones.md) is the recommended firmware. It includes Line In routing and fixes repeated CUSTOM A–D events in Windows. On a mixer running RGB+ 1.5 with CBTN v4, select **Settings → Updates → Install RGB Zones (LIN2)**; on an earlier RGB Zones build, select **Update RGB Zones (LIN2)**. The app downloads the ready LIN2 image from this repository's [GitHub Release](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1-1), then verifies its SHA-256, CRC and MVA structure before asking for confirmation. LIN1 remains available as a rollback in **Settings → Troubleshooting**.
 - If the mixer is running Stock V22 or RGB+ 1.4, first use **Update Firmware** to install regular RGB+ 1.5. With RGB Zones installed, use **Identify RGB Zones…** to test the panel or **Restore RGB+ 1.5** to return to the regular version.
 - **Settings → Troubleshooting → Restore Original Firmware** restores Stock V22. If an update is interrupted, reconnect the mixer to its original USB port so the app can associate it with FlashBoot. Logs are available under **Firmware Logs**.
 - The updated Linux backend recognizes LIN2 and preserves its USB interrupt toggle. Use this release for a mixer already running LIN2; the older Linux `0.3.1-1` backend does not include this compatibility fix. See [the LIN2 investigation](docs/cbtn-windows.md).
 
-Firmware binaries are obtained separately.
+Firmware images are downloaded when selected and are not included in the application packages.
 
 ### Line In routing
 
@@ -105,12 +105,13 @@ target/release/sc3-rgb-backend status
 target/release/sc3-rgb-backend probe
 target/release/sc3-rgb-backend verify-image rgb /path/to/firmware.mva
 target/release/sc3-rgb-backend verify-image rgb-zones
+target/release/sc3-rgb-backend verify-image rgb-zones-cbtn
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 QT_QPA_PLATFORM=offscreen python3 tests/smoke_gui.py
 ```
 
-`status` reads USB identifiers; `probe` reads the active firmware signature. `verify-image` validates a file without contacting the mixer (`rgb`, `rgb-zones`, or `stock`). For `rgb-zones` without a path, it prepares the image locally from the upstream download and verifies the result. Use the event counter in **Custom Buttons** when the app is receiving buttons directly over USB; the passive `watch-buttons` command uses `hidraw`.
+`status` reads USB identifiers; `probe` reads the active firmware signature. `verify-image` validates an image without contacting the mixer (`rgb`, `rgb-zones` for LIN1, `rgb-zones-cbtn` for LIN2, or `stock`). Without a path, the RGB Zones targets download their fixed GitHub Release assets and verify the expected SHA-256, CRC and MVA structure. Use the event counter in **Custom Buttons** when the app is receiving buttons directly over USB; the passive `watch-buttons` command uses `hidraw`.
 
 ## Credits and license
 

@@ -1,4 +1,4 @@
-"""Prepare the experimental endpoint-1 fix offline; never opens a USB device.
+"""Prepare and verify the LIN2 endpoint-1 update offline; never opens a USB device.
 
 Base: RGB Zones + Line In, derived from wopln/FIFINE-SC3-RGB-Plus v2.5.2.
 Container/cipher: dank0i/sc3 at 476f5b44e8c96d1b29aedffd687d578757abec9c.

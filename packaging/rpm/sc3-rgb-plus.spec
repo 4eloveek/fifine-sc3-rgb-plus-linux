@@ -8,7 +8,7 @@
 
 Name:           sc3-rgb-plus
 Version:        %{sc3_version}
-Release:        2%{?dist}
+Release:        1%{?dist}
 Summary:        FIFINE SC3 RGB+ mixer controller
 License:        MIT
 URL:            https://github.com/4eloveek/fifine-sc3-rgb-plus-linux

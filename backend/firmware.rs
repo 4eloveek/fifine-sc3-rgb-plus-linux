@@ -18,18 +18,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "rgb_zones_patch.rs"]
-mod zones_patch;
-
 #[cfg(test)]
 #[path = "firmware_tests.rs"]
 mod tests;
 
 const MVA_LEN: usize = 1_726_821;
-#[path = "cbtn_interrupt_patch.rs"]
-mod cbtn_patch;
 const MAX_DOWNLOAD: usize = 30_000_000;
 const RGB_URL: &str = "https://raw.githubusercontent.com/wopln/FIFINE-SC3-RGB-Plus/5f76e84542e365fbbac5eeee1542b57d21ba2a10/firmware/candidates/mod15/SC3-V22-RGB-Mod-1.5-CustomButtons.mva";
+const RGB_ZONES_LIN1_URL: &str = "https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/download/v0.3.1-1/SC3-RGB-Zones-LIN1.mva";
+const RGB_ZONES_LIN2_URL: &str = "https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/download/v0.3.1-1/SC3-RGB-Zones-LIN2.mva";
 const STOCK_URL: &str = "https://drive.usercontent.google.com/download?id=1m-0rOcdrf68bRVfFfszwq_mcGg26tLt-&export=download&confirm=t";
 const BOOT_ACK: &[u8] = b"\x55\x01\x00\x03\x04\x00\x08\x00";
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -52,8 +49,8 @@ impl Target {
     pub fn label(self) -> &'static str {
         match self {
             Self::Rgb => "RGB+ Firmware 1.5 (CBTN v4)",
-            Self::RgbZones => "RGB Zones with Line In routing (CBTN v4)",
-            Self::RgbZonesCbtn => "Experimental RGB Zones + CBTN interrupt fix (LIN2)",
+            Self::RgbZones => "RGB Zones with Line In routing (LIN1)",
+            Self::RgbZonesCbtn => "RGB Zones with CUSTOM A-D and Line In (LIN2)",
             Self::Stock => "Original Stock V22",
         }
     }
@@ -104,7 +101,7 @@ impl Target {
                 profile.current() && (!profile.supports_line_in() || profile.interrupt_toggle_fixed)
             }
             Self::RgbZonesCbtn => {
-                profile.supports_line_in() && profile.buttons && !profile.interrupt_toggle_fixed
+                profile.current() && profile.buttons && !profile.interrupt_toggle_fixed
             }
             Self::Stock => profile.supports_rgb(),
         }
@@ -112,7 +109,7 @@ impl Target {
 
     pub(crate) fn permits_recovery(self) -> bool {
         // LIN2 is a full, hash-verified code/constant image. It can complete an
-        // interrupted candidate installation on the already-associated port.
+        // interrupted LIN2 installation on the already-associated port.
         matches!(self, Self::Rgb | Self::RgbZonesCbtn | Self::Stock)
     }
 }
@@ -150,17 +147,12 @@ impl Package {
             data
         } else {
             let url = match target {
-                Target::Rgb | Target::RgbZones | Target::RgbZonesCbtn => RGB_URL,
+                Target::Rgb => RGB_URL,
+                Target::RgbZones => RGB_ZONES_LIN1_URL,
+                Target::RgbZonesCbtn => RGB_ZONES_LIN2_URL,
                 Target::Stock => STOCK_URL,
             };
-            let source = download(url, MAX_DOWNLOAD)?;
-            if matches!(target, Target::RgbZones) {
-                return Self::prepare_zones(source);
-            }
-            if matches!(target, Target::RgbZonesCbtn) {
-                return Self::prepare_cbtn(Self::prepare_zones(source)?);
-            }
-            source
+            download(url, MAX_DOWNLOAD)?
         };
         if raw.len() > MAX_DOWNLOAD {
             return Err(error("Firmware download exceeded the expected size"));
@@ -171,42 +163,6 @@ impl Package {
             raw
         };
         Self::validate(target, data)
-    }
-
-    fn prepare_zones(source: Vec<u8>) -> Result<Self> {
-        let mut base = Self::validate(Target::Rgb, source)?;
-        let code = &mut base.data[base.code_start..base.code_start + CODE_LEN];
-        for &(offset, delta) in zones_patch::CODE_XOR {
-            let bytes = code
-                .get_mut(offset..offset + delta.len())
-                .ok_or_else(|| error("Invalid RGB Zones patch range"))?;
-            for (byte, mask) in bytes.iter_mut().zip(delta) {
-                *byte ^= mask;
-            }
-        }
-        let end = MVA_LEN - 4;
-        let crc = Crc::<u16>::new(&CRC_16_XMODEM).checksum(&base.data[..end]);
-        base.data[end..end + 2].copy_from_slice(&crc.to_le_bytes());
-        Self::validate(Target::RgbZones, base.data)
-    }
-
-    fn prepare_cbtn(mut base: Self) -> Result<Self> {
-        if !matches!(base.target, Target::RgbZones) {
-            return Err(error("CBTN repair requires the verified RGB Zones base"));
-        }
-        let code = &mut base.data[base.code_start..base.code_start + CODE_LEN];
-        for &(offset, delta) in cbtn_patch::CODE_XOR {
-            let bytes = code
-                .get_mut(offset..offset + delta.len())
-                .ok_or_else(|| error("Invalid CBTN patch range"))?;
-            for (byte, mask) in bytes.iter_mut().zip(delta) {
-                *byte ^= mask;
-            }
-        }
-        let end = MVA_LEN - 4;
-        let crc = Crc::<u16>::new(&CRC_16_XMODEM).checksum(&base.data[..end]);
-        base.data[end..end + 2].copy_from_slice(&crc.to_le_bytes());
-        Self::validate(Target::RgbZonesCbtn, base.data)
     }
 
     fn unzip(target: Target, raw: Vec<u8>) -> Result<Vec<u8>> {

@@ -553,10 +553,9 @@ impl Runtime {
                 "line_in_problem": self.line_in_problem,
                 "update": rgb_available && !zones,
                 "restore": self.can_prepare(Target::Stock),
-                "zones_install": self.can_prepare(Target::RgbZones)
+                "zones_install": self.can_prepare(Target::RgbZonesCbtn)
                     && !profile.is_some_and(|p| p.interrupt_toggle_fixed),
-                "cbtn_repair": self.can_prepare(Target::RgbZonesCbtn),
-                "cbtn_rollback": self.can_prepare(Target::RgbZones)
+                "lin1_rollback": self.can_prepare(Target::RgbZones)
                     && profile.is_some_and(|p| p.interrupt_toggle_fixed),
                 "zones_rollback": rgb_available && zones,
                 "detail": self.detail,
@@ -1099,8 +1098,9 @@ impl Runtime {
                 "The connected SC3 is not eligible for this operation",
             ));
         }
-        let detail = if matches!(target, Target::RgbZones) && path.is_none() {
-            "Preparing RGB Zones from verified RGB+ 1.5"
+        let detail = if matches!(target, Target::RgbZones | Target::RgbZonesCbtn) && path.is_none()
+        {
+            "Downloading verified RGB Zones firmware"
         } else {
             "Validating the firmware package"
         };

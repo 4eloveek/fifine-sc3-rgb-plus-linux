@@ -1,4 +1,4 @@
-! Experimental repair for the verified RGB Zones + Line In image.
+! LIN2 update for the verified RGB Zones + Line In image.
 ! Replaces 0x3f110..0x3f148, the sender called by CBTN at 0xc8ef2.
 ! Source protocol/image: wopln/FIFINE-SC3-RGB-Plus v2.5.2 (MIT).
 ! See docs/cbtn-windows.md. No USB operation is performed by this source.

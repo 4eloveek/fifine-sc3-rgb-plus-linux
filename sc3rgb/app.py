@@ -811,7 +811,7 @@ class Window(QMainWindow):
         area.setContentsMargins(16, 12, 16, 12)
         self.current_fw = label("Current: Not detected", "section")
         area.addWidget(self.current_fw)
-        area.addWidget(label("Recommended: RGB Zones with Line In routing", "secondary", wrap=True))
+        area.addWidget(label("Recommended: RGB Zones LIN2 with CUSTOM A–D and Line In", "secondary", wrap=True))
         row = QHBoxLayout()
         self.fw_help = label("Connect a supported FIFINE SC3.", "muted", wrap=True)
         row.addWidget(self.fw_help, 1)
@@ -891,14 +891,14 @@ class Window(QMainWindow):
         repair = card("subcard")
         repair_layout = QVBoxLayout(repair)
         repair_layout.setContentsMargins(16, 12, 16, 12)
-        repair_layout.addWidget(label("Experimental CUSTOM button repair", "section"))
-        repair_layout.addWidget(label("Firmware repair for repeated CUSTOM presses, verified on one Windows 10 SC3. Linux hardware validation is pending.", "secondary", wrap=True))
-        self.cbtn_repair_file = button("Choose CUSTOM Repair File…", action=lambda: self.choose_firmware("rgb_zones_cbtn"))
-        self.cbtn_repair_file.setEnabled(False)
-        repair_layout.addWidget(self.cbtn_repair_file)
-        self.cbtn_rollback = button("Restore RGB Zones (LIN1)", action=lambda: self.begin_firmware("rgb_zones"))
-        self.cbtn_rollback.hide()
-        repair_layout.addWidget(self.cbtn_rollback)
+        repair_layout.addWidget(label("RGB Zones LIN2", "section"))
+        repair_layout.addWidget(label("LIN2 is the recommended firmware for repeated CUSTOM A–D events in Windows and includes RGB Zones with Line In routing.", "secondary", wrap=True))
+        self.lin2_file = button("Choose LIN2 File…", action=lambda: self.choose_firmware("rgb_zones_cbtn"))
+        self.lin2_file.setEnabled(False)
+        repair_layout.addWidget(self.lin2_file)
+        self.lin1_rollback = button("Restore RGB Zones (LIN1)", action=lambda: self.begin_firmware("rgb_zones"))
+        self.lin1_rollback.hide()
+        repair_layout.addWidget(self.lin1_rollback)
         layout.addWidget(repair)
         layout.addStretch(1)
         return panel
@@ -1386,13 +1386,11 @@ class Window(QMainWindow):
             self.zone_dialog = None
 
     def main_firmware_target(self):
-        return "rgb_zones" if self.hardware.get("zones_install") else "rgb"
+        return "rgb_zones_cbtn" if self.hardware.get("zones_install") else "rgb"
 
     def zones_firmware_action(self):
         profile = self.hardware.get("profile") or {}
-        if profile.get("interrupt_toggle_fixed"):
-            return "Restore RGB Zones (LIN1)"
-        return "Update RGB Zones" if profile.get("firmware") == "rgb_zones" else "Install RGB Zones"
+        return "Update RGB Zones (LIN2)" if profile.get("firmware") == "rgb_zones" else "Install RGB Zones (LIN2)"
 
     def choose_firmware(self, target):
         build_dir = PROJECT / "build"
@@ -1409,8 +1407,8 @@ class Window(QMainWindow):
             return
         title = {
             "rgb": "Restore RGB+ 1.5" if self.hardware.get("zones_rollback") else "Install RGB+ Firmware",
-            "rgb_zones": self.zones_firmware_action(),
-            "rgb_zones_cbtn": "Experimental CUSTOM button repair",
+            "rgb_zones": "Restore RGB Zones (LIN1)",
+            "rgb_zones_cbtn": self.zones_firmware_action(),
             "stock": "Restore Original Firmware",
         }[target]
         self.firmware_busy = True
@@ -1491,7 +1489,7 @@ class Window(QMainWindow):
             shortcut_status = "RGB+ Firmware 1.5 (CBTN v4) is required for Custom Button Shortcuts."
         localize_detail(self.shortcut_detail, "text", shortcut_status)
         can_update = self.hardware.get("update", False)
-        can_install_zones = self.main_firmware_target() == "rgb_zones"
+        can_install_zones = self.main_firmware_target() == "rgb_zones_cbtn"
         can_rollback = self.hardware.get("zones_rollback", False)
         can_prepare = can_update or can_install_zones or can_rollback
         self.enable_rgb.setVisible(can_update or can_install_zones)
@@ -1499,21 +1497,21 @@ class Window(QMainWindow):
         self.custom_update.setVisible(can_update and not supported)
         action = (self.zones_firmware_action() if can_install_zones else "Restore RGB+ 1.5" if can_rollback else "Update Firmware")
         localize(self.fw_update, "text", action)
-        localize(self.fw_file, "text", "Choose RGB Zones File…" if can_install_zones else "Choose Firmware File…")
+        localize(self.fw_file, "text", "Choose LIN2 File…" if can_install_zones else "Choose Firmware File…")
         self.fw_update.setEnabled(can_prepare)
         self.fw_file.setEnabled(can_prepare)
         self.fw_rollback.setVisible(can_install_zones and can_rollback)
         localize(self.current_fw, "text", "Current: {version}", version=tr(status if recovery else version))
         if can_install_zones:
-            localize(self.fw_help, "text", "Prepares RGB Zones locally from verified RGB+ 1.5.")
+            localize(self.fw_help, "text", "Downloads the verified RGB Zones LIN2 image from GitHub.")
         elif can_update and not recovery:
-            localize(self.fw_help, "text", "Install RGB+ 1.5 first, then RGB Zones.")
+            localize(self.fw_help, "text", "Install RGB+ 1.5 first, then RGB Zones (LIN2).")
         else:
             localize_detail(self.fw_help, "text", detail)
         self.restore_button.setEnabled(self.hardware.get("restore", False))
         self.restore_file.setEnabled(self.hardware.get("restore", False))
-        self.cbtn_repair_file.setEnabled(self.hardware.get("cbtn_repair", False))
-        self.cbtn_rollback.setVisible(self.hardware.get("cbtn_rollback", False))
+        self.lin2_file.setEnabled(self.hardware.get("zones_install", False))
+        self.lin1_rollback.setVisible(self.hardware.get("lin1_rollback", False))
         can_test_zones = bool(self.hardware.get("zone_count"))
         self.zone_test_button.setEnabled(can_test_zones)
         if self.zone_dialog is not None:

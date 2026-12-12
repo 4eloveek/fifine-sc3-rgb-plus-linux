@@ -2,7 +2,7 @@
 set -eu
 . "$(dirname "$(realpath "$0")")/build-common.sh"
 
-revision=${SC3_DEB_REVISION:-2}
+revision=${SC3_DEB_REVISION:-1}
 case "$revision" in
     ''|*[!0-9]*)
         printf '%s\n' 'SC3_DEB_REVISION must contain only digits.' >&2

@@ -48,7 +48,7 @@ impl Simulator {
         let (initial_firmware, return_firmware) = match package.target {
             Target::Rgb => (Firmware::Stock, Firmware::Rgb15),
             Target::RgbZones => (Firmware::Rgb15, Firmware::RgbZones),
-            Target::RgbZonesCbtn => (Firmware::RgbZones, Firmware::RgbZones),
+            Target::RgbZonesCbtn => (Firmware::Rgb15, Firmware::RgbZones),
             Target::Stock => (Firmware::Rgb15, Firmware::Stock),
         };
         Self {
@@ -57,7 +57,7 @@ impl Simulator {
             stage: 0,
             initial_firmware,
             return_firmware,
-            initial_line_in: matches!(package.target, Target::RgbZonesCbtn),
+            initial_line_in: false,
             return_line_in: matches!(package.target, Target::RgbZones | Target::RgbZonesCbtn),
             initial_fixed: false,
             return_fixed: matches!(package.target, Target::RgbZonesCbtn),
@@ -464,13 +464,41 @@ fn boot_reenumeration_accepts_a_new_arrival_or_observed_disconnect_not_a_stale_p
 }
 
 #[test]
-fn local_zones_preparation_rejects_an_unverified_source() {
-    let err = Package::prepare_zones(vec![0; MVA_LEN])
-        .err()
-        .expect("an image with the right size but wrong digest must be rejected");
-    assert!(err
-        .to_string()
-        .contains("SHA-256 does not match RGB+ Firmware 1.5"));
+fn lin2_is_available_from_rgb15_and_lin1_and_lin1_remains_a_rollback() {
+    let rgb15 = Profile {
+        firmware: Firmware::Rgb15,
+        cbtn: 4,
+        buttons: true,
+        line_in_route: None,
+        interrupt_toggle_fixed: false,
+    };
+    let lin1 = Profile {
+        firmware: Firmware::RgbZones,
+        cbtn: 4,
+        buttons: true,
+        line_in_route: Some(usb::LineInRoute::Both),
+        interrupt_toggle_fixed: false,
+    };
+    let lin2 = Profile {
+        interrupt_toggle_fixed: true,
+        ..lin1.clone()
+    };
+    let legacy_zones = Profile {
+        line_in_route: None,
+        ..lin1.clone()
+    };
+    let unsupported = Profile {
+        firmware: Firmware::Rgb14,
+        ..rgb15.clone()
+    };
+
+    assert!(Target::RgbZonesCbtn.permits(&rgb15));
+    assert!(Target::RgbZonesCbtn.permits(&lin1));
+    assert!(Target::RgbZonesCbtn.permits(&legacy_zones));
+    assert!(Target::RgbZonesCbtn.matches(&lin2));
+    assert!(!Target::RgbZonesCbtn.permits(&lin2));
+    assert!(!Target::RgbZonesCbtn.permits(&unsupported));
+    assert!(Target::RgbZones.permits(&lin2));
 }
 
 #[test]
@@ -554,11 +582,20 @@ fn restoring_rgb15_fails_verification_if_zones_remains_active() {
 }
 
 #[test]
-fn cbtn_candidate_requires_lin2_after_update_and_allows_verified_rollback() {
+fn lin2_install_requires_lin2_after_update_and_allows_verified_rollback() {
     let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
     let result = flash(&mut mock, &device, &package, |_| {}).unwrap();
     assert!(result.interrupt_toggle_fixed && result.supports_line_in() && result.buttons);
     assert_eq!(mock.0.borrow().data_reports, [1808, 6496]);
+
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
+    {
+        let mut sim = mock.0.borrow_mut();
+        sim.initial_firmware = Firmware::RgbZones;
+        sim.initial_line_in = true;
+    }
+    let result = flash(&mut mock, &device, &package, |_| {}).unwrap();
+    assert!(result.interrupt_toggle_fixed && result.supports_line_in());
 
     let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
     mock.0.borrow_mut().return_fixed = false;
@@ -568,7 +605,12 @@ fn cbtn_candidate_requires_lin2_after_update_and_allows_verified_rollback() {
         .contains("verification failed"));
 
     let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
-    mock.0.borrow_mut().initial_fixed = true;
+    {
+        let mut sim = mock.0.borrow_mut();
+        sim.initial_firmware = Firmware::RgbZones;
+        sim.initial_line_in = true;
+        sim.initial_fixed = true;
+    }
     assert!(
         flash(&mut mock, &device, &package, |_| {})
             .unwrap()
@@ -589,7 +631,7 @@ fn cbtn_candidate_requires_lin2_after_update_and_allows_verified_rollback() {
 }
 
 #[test]
-fn cbtn_candidate_can_finish_from_the_associated_bootloader_after_interruption() {
+fn lin2_can_finish_from_the_associated_bootloader_after_interruption() {
     let (package, _, mut mock) = fixture(Target::RgbZonesCbtn);
     let boot = {
         let mut sim = mock.0.borrow_mut();

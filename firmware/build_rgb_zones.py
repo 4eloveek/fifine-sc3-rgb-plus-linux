@@ -1,4 +1,4 @@
-"""Build and verify the experimental SC3 RGB Zones image entirely offline."""
+"""Build and verify the SC3 RGB Zones image entirely offline."""
 
 from __future__ import annotations
 
