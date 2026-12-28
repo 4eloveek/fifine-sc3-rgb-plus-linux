@@ -1,6 +1,6 @@
 # Build the local source archive and fill in its checksum via packaging/build-arch.sh.
 pkgname=sc3-rgb-plus
-pkgver=0.3.2
+pkgver=0.3.3
 pkgrel=1
 pkgdesc='FIFINE SC3 RGB+ mixer controller'
 arch=('x86_64')

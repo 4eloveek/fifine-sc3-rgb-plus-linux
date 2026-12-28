@@ -16,8 +16,7 @@ sh packaging/build-appimage.sh
 ```
 
 `SC3_DEB_REVISION` selects the Debian package revision while keeping the application
-version unchanged. It defaults to `1`; version `0.3.2-1` upgrades both earlier
-`0.3.1-1` and `0.3.1-2` packages.
+version unchanged. It defaults to `1`; version `0.3.3-1` upgrades the earlier `0.3.2-1` packages.
 `SC3_PACKAGE_OUT_DIR` can direct the artifact to a separate output folder.
 
 The `.deb` uses the distro's Python and bundles PySide6 Essentials and Shiboken6. The AppImage also bundles a relocatable CPython from [Python Build Standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211) and uses the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108). It emits the udev rule alongside the executable. See the [English](../README.md#appimage) or [Russian](../README.ru.md#appimage) instructions for installing the rule.

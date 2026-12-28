@@ -10,17 +10,17 @@ Linux-версия и физическая SC3 проверены на Linux Min
 
 ## Установка пакета (x86-64)
 
-Скачайте пакет из [релиза 0.3.2](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.2) или соберите его по [инструкции по упаковке](packaging/README.md). Готовые файлы локальной сборки появляются в `dist/`. Выполните команду установки из папки с нужным файлом.
+Скачайте пакет из [релиза 0.3.3](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.3) или соберите его по [инструкции по упаковке](packaging/README.md). Готовые файлы локальной сборки появляются в `dist/`. Выполните команду установки из папки с нужным файлом.
 
 | Дистрибутив | Установка |
 | --- | --- |
-| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.2-1_amd64.deb` |
-| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.2-1.fc44.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.2-1.x86_64.rpm` |
-| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.2-1-x86_64.pkg.tar.zst` |
-| Windows 10 1809+, Windows 11 x64 | `sc3-rgb-plus-0.3.2-windows-preview-x64-Setup.exe` (также доступен portable ZIP) |
+| Linux Mint, Ubuntu, Debian | `sudo apt install ./sc3-rgb-plus_0.3.3-1_amd64.deb` |
+| Fedora 44 | `sudo dnf install ./sc3-rgb-plus-0.3.3-1.fc44.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./sc3-rgb-plus-0.3.3-1.x86_64.rpm` |
+| Arch Linux, Manjaro | `sudo pacman -U ./sc3-rgb-plus-0.3.3-1-x86_64.pkg.tar.zst` |
+| Windows 10 1809+, Windows 11 x64 | `sc3-rgb-plus-0.3.3-windows-preview-x64-Setup.exe` (также доступен portable ZIP) |
 
-Версия `0.3.2-1` обновляет прежние пакеты `0.3.1`. Для Arch и Manjaro собирайте пакет в целевом дистрибутиве, чтобы он соответствовал версиям системных библиотек. Пакеты Linux устанавливают правило udev для SC3 и FlashBoot; после установки переподключите микшер. Откройте **FIFINE SC3 RGB+** из меню приложений или запустите `sc3-rgb-plus --demo`, чтобы попробовать интерфейс без микшера. Для перехода на русский выберите **Русский** в **Settings → Language**: выбор применяется сразу и сохраняется.
+Версия `0.3.3-1` обновляет прежние пакеты `0.3.2`. Для Arch и Manjaro собирайте пакет в целевом дистрибутиве, чтобы он соответствовал версиям системных библиотек. Пакеты Linux устанавливают правило udev для SC3 и FlashBoot; после установки переподключите микшер. Откройте **FIFINE SC3 RGB+** из меню приложений или запустите `sc3-rgb-plus --demo`, чтобы попробовать интерфейс без микшера. Для перехода на русский выберите **Русский** в **Settings → Language**: выбор применяется сразу и сохраняется.
 
 В Windows можно запустить Setup или распаковать portable ZIP; Python и Rust не требуются. Действия кнопок Windows запускают `.exe` и `.lnk`. Образы прошивок скачиваются и проверяются отдельно и не входят в Windows-комплект.
 
@@ -29,9 +29,9 @@ Linux-версия и физическая SC3 проверены на Linux Min
 В AppImage уже есть Python и PySide6. Для запуска нужны x86-64 Linux с glibc 2.34 или новее и обычные библиотеки графической среды. Для загрузки прошивок используется системный `curl`, для запуска `.desktop`-ярлыков — `gio`.
 
 ```bash
-chmod +x sc3-rgb-plus-0.3.2-x86_64.AppImage
-./sc3-rgb-plus-0.3.2-x86_64.AppImage --demo
-./sc3-rgb-plus-0.3.2-x86_64.AppImage --install-desktop
+chmod +x sc3-rgb-plus-0.3.3-x86_64.AppImage
+./sc3-rgb-plus-0.3.3-x86_64.AppImage --demo
+./sc3-rgb-plus-0.3.3-x86_64.AppImage --install-desktop
 ```
 
 Запустите AppImage без аргументов для подключения к микшеру. `--install-desktop` добавляет значок и ярлык в меню текущего пользователя. После перемещения файла выполните эту команду снова. Если FUSE недоступен, попробуйте `--appimage-extract-and-run --demo`; для постоянного запуска через меню и при входе можно распаковать образ с `--appimage-extract` и использовать `squashfs-root/AppRun` из постоянной папки.
@@ -87,7 +87,7 @@ sudo udevadm control --reload-rules
 
 ## Прошивки
 
-- [RGB Zones LIN2](docs/rgb-zones.md) — рекомендуемая прошивка с маршрутизацией Line In и исправленными повторными событиями CUSTOM A–D в Windows. На микшере с RGB+ 1.5 и CBTN v4 выберите **Настройки → Обновления → Установить RGB Zones (LIN2)**; для обновления с предыдущей RGB Zones — **Обновить RGB Zones до LIN2**. Приложение скачает готовый образ из [GitHub Release](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1-1) и до подтверждения проверит SHA-256, CRC и структуру MVA. LIN1 остаётся доступной для отката в **Настройки → Диагностика**.
+- [RGB Zones LIN2](docs/rgb-zones.md) — рекомендуемая прошивка с маршрутизацией Line In и исправленными повторными событиями CUSTOM A–D в Windows. На микшере с RGB+ 1.5 и CBTN v4 выберите **Настройки → Обновления → Установить RGB Zones (LIN2)**; для обновления с предыдущей RGB Zones — **Обновить RGB Zones до LIN2**. Приложение скачает готовый образ из [GitHub Release](https://github.com/4eloveek/fifine-sc3-rgb-plus-linux/releases/tag/v0.3.1-1), проверит его SHA-256, CRC и структуру MVA, а затем локально подготовит и проверит версию со 103 ступенями яркости. LIN1 остаётся доступной для отката в **Настройки → Диагностика**.
 - Если на микшере Stock V22 или RGB+ 1.4, сначала нажмите **Обновить прошивку**, чтобы установить обычную RGB+ 1.5. После установки RGB Zones кнопка **Тест зон RGB…** проверяет подсветку элементов, а **Вернуть RGB+ 1.5** восстанавливает обычную версию.
 - **Настройки → Диагностика → Восстановить заводскую прошивку** возвращает Stock V22. Если обновление прервалось, отключите и снова подключите микшер к исходному USB-порту, чтобы приложение сопоставило его с FlashBoot. В **режиме восстановления** можно установить LIN2, вернуть RGB+ 1.5 или заводскую Stock V22, не меняя порт. Запись блоков данных ждёт готовности FlashBoot до 5 секунд. Отчёты доступны в **Журналы прошивки**.
 - Обновлённый Linux-бэкенд распознаёт LIN2 и сохраняет правильное чередование USB-прерываний. Для микшера с LIN2 используйте этот выпуск: в старом Linux-бэкенде `0.3.1-1` такой совместимости нет. См. [исследование LIN2](docs/cbtn-windows.md).
