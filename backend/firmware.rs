@@ -33,6 +33,10 @@ const RGB_ZONES_LIN2_URL: &str = "https://github.com/4eloveek/fifine-sc3-rgb-plu
 const STOCK_URL: &str = "https://drive.usercontent.google.com/download?id=1m-0rOcdrf68bRVfFfszwq_mcGg26tLt-&export=download&confirm=t";
 const BOOT_ACK: &[u8] = b"\x55\x01\x00\x03\x04\x00\x08\x00";
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
+// The first block after section preparation can be delayed on slower hosts or
+// flash chips. Keep the vendor command timeout, but allow data blocks to wait
+// through preparation instead of failing a recoverable FlashBoot session.
+const BLOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const ERASE_TIMEOUT: Duration = Duration::from_millis(6500);
 const ERASE_POLLS: usize = 16;
 const SECTOR: usize = 4096;
@@ -645,7 +649,7 @@ fn boot_session(
             let bytes = &package.data[offset..(offset + SECTOR).min(package.data.len())];
             group[..bytes.len()].copy_from_slice(bytes);
             for (index, block) in group.as_chunks::<256>().0.iter().enumerate() {
-                link.output(block, IO_TIMEOUT).map_err(|err| {
+                link.output(block, BLOCK_TIMEOUT).map_err(|err| {
                     error(format!(
                         "FlashBoot stage {session}: {label} sector {sector} block {index}: {err}"
                     ))

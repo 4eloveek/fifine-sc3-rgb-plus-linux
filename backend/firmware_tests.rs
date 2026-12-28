@@ -167,7 +167,7 @@ impl Adapter for Mock {
 }
 
 impl Reports for Link {
-    fn output(&mut self, payload: &[u8; 256], _: Duration) -> Result<()> {
+    fn output(&mut self, payload: &[u8; 256], timeout: Duration) -> Result<()> {
         let mut sim = self.0.borrow_mut();
         if self.1 == Kind::Normal {
             let firmware = sim.firmware();
@@ -238,6 +238,7 @@ impl Reports for Link {
                 sim.state = State::Data;
             }
             State::Data => {
+                assert!(timeout >= Duration::from_secs(5));
                 if sim.block_in_sector == 0 {
                     let sections = sim.section_report_count / 16;
                     let sector = if sim.sector_index + 1 == sections {
@@ -404,6 +405,22 @@ fn detects_original_after_restoring_from_associated_flashboot() {
     let profile = flash(&mut mock, &device, &package, |_| {}).unwrap();
     assert_eq!(profile.firmware, Firmware::Stock);
     assert!(!mock.0.borrow().feature_set);
+}
+
+#[test]
+fn rgb15_can_finish_from_associated_flashboot_after_interruption() {
+    let (package, _, mut mock) = fixture(Target::Rgb);
+    let boot = {
+        let mut sim = mock.0.borrow_mut();
+        sim.kind = Kind::Boot;
+        sim.stage = 1;
+        sim.finalized = 1;
+        sim.device()
+    };
+    let result = flash(&mut mock, &boot, &package, |_| {}).unwrap();
+    assert_eq!(result.firmware, Firmware::Rgb15);
+    assert!(!mock.0.borrow().feature_set);
+    assert_eq!(mock.0.borrow().data_reports, [6496]);
 }
 
 #[test]

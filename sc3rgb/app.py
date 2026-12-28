@@ -1406,7 +1406,7 @@ class Window(QMainWindow):
         if self.firmware_busy:
             return
         title = {
-            "rgb": "Restore RGB+ 1.5" if self.hardware.get("zones_rollback") else "Install RGB+ Firmware",
+            "rgb": "Restore RGB+ 1.5" if self.hardware.get("zones_rollback") or self.hardware.get("recovery") else "Install RGB+ Firmware",
             "rgb_zones": "Restore RGB Zones (LIN1)",
             "rgb_zones_cbtn": self.zones_firmware_action(),
             "rgb_zones_cbtn_smooth": self.zones_firmware_action(),
@@ -1501,9 +1501,11 @@ class Window(QMainWindow):
         localize(self.fw_file, "text", "Choose LIN2 File…" if can_install_zones else "Choose Firmware File…")
         self.fw_update.setEnabled(can_prepare)
         self.fw_file.setEnabled(can_prepare)
-        self.fw_rollback.setVisible(can_install_zones and can_rollback)
+        self.fw_rollback.setVisible(can_install_zones and (can_rollback or (recovery and can_update)))
         localize(self.current_fw, "text", "Current: {version}", version=tr(status if recovery else version))
-        if can_install_zones:
+        if recovery:
+            localize(self.fw_help, "text", "Recovery mode: keep the SC3 on its original USB port. Install LIN2, restore RGB+ 1.5, or restore Stock V22.")
+        elif can_install_zones:
             localize(self.fw_help, "text", "Downloads verified LIN2 and prepares the 103-step brightness image.")
         elif can_update and not recovery:
             localize(self.fw_help, "text", "Install RGB+ 1.5 first, then RGB Zones (LIN2).")

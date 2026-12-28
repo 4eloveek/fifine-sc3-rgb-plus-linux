@@ -191,6 +191,8 @@ RUSSIAN = {
     "Downloads verified LIN2 and prepares the 103-step brightness image.":
         "Проверенный LIN2 будет загружен, а образ со 103 ступенями яркости — подготовлен локально.",
     "Install RGB+ 1.5 first, then RGB Zones (LIN2).": "Сначала установите RGB+ 1.5, затем RGB Zones (LIN2).",
+    "Recovery mode: keep the SC3 on its original USB port. Install LIN2, restore RGB+ 1.5, or restore Stock V22.":
+        "Режим восстановления: не меняйте USB-порт SC3. Установите LIN2, верните RGB+ 1.5 или заводскую Stock V22.",
     "Choose RGB Zones File…": "Файл RGB Zones…",
     "RGB Zones image (*.mva *.MVA)": "Образ RGB Zones (*.mva *.MVA)",
     "Identify RGB Zones": "Проверка зон RGB",

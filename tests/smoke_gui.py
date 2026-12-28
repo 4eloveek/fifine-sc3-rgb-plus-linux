@@ -386,6 +386,17 @@ def main():
         assert "Сначала подключите совместимую FIFINE SC3" in window.firmware_dialog.detail.text()
         assert window.firmware_dialog.windowTitle() == "Установить RGB Zones (LIN2)"
         window.firmware_dialog.reject()
+        window.hardware = {**demo_hardware, "profile": None, "recovery": True, "update": True,
+                           "zones_install": True, "zones_rollback": False, "restore": True}
+        window.sync_status()
+        assert window.fw_update.text() == "Установить RGB Zones (LIN2)"
+        assert window.fw_rollback.isVisible() and "Режим восстановления" in window.fw_help.text()
+        with patch.object(bridge, "send", wraps=bridge.send) as sent:
+            window.fw_rollback.click()
+            sent.assert_called_once_with("prepare_firmware", target="rgb", path=None)
+        until(lambda: not window.firmware_busy)
+        assert window.firmware_dialog.windowTitle() == "Вернуть RGB+ 1.5"
+        window.firmware_dialog.reject()
         window.hardware = {**demo_hardware, "zones_rollback": True}
         window.sync_status()
         assert window.fw_update.text() == "Вернуть RGB+ 1.5"
