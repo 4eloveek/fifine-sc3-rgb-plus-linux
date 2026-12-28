@@ -856,7 +856,7 @@ impl Runtime {
                 "shortcuts": self.settings.shortcuts, "action": self.settings.actions.get(&button),
             })
         });
-        if !matches!(button, 'A' | 'B' | 'C' | 'D') || !self.active_shortcuts {
+        if !matches!(button, 'A'..='D') || !self.active_shortcuts {
             return;
         }
         if self.zone_test.is_none()
@@ -1286,7 +1286,7 @@ impl Runtime {
                 self.state();
             }
             Request::SetAction { button, action } => {
-                if !matches!(button, 'A' | 'B' | 'C' | 'D') {
+                if !matches!(button, 'A'..='D') {
                     return Err(error("Invalid CUSTOM button"));
                 }
                 if let Some(action) = action {
