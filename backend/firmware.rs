@@ -18,6 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "smooth_lin2_patch.rs"]
+mod smooth_lin2_patch;
+
 #[cfg(test)]
 #[path = "firmware_tests.rs"]
 mod tests;
@@ -36,12 +39,13 @@ const SECTOR: usize = 4096;
 const CODE_LEN: usize = 0x124418;
 const CONST_LEN: usize = 0x70f31;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
     Rgb,
     RgbZones,
     RgbZonesCbtn,
+    RgbZonesCbtnSmooth,
     Stock,
 }
 
@@ -51,6 +55,9 @@ impl Target {
             Self::Rgb => "RGB+ Firmware 1.5 (CBTN v4)",
             Self::RgbZones => "RGB Zones with Line In routing (LIN1)",
             Self::RgbZonesCbtn => "RGB Zones with CUSTOM A-D and Line In (LIN2)",
+            Self::RgbZonesCbtnSmooth => {
+                "RGB Zones with CUSTOM A-D, Line In and smooth brightness (LIN2)"
+            }
             Self::Stock => "Original Stock V22",
         }
     }
@@ -63,6 +70,10 @@ impl Target {
             Self::RgbZonesCbtn => {
                 "10af01dc6cdf7cb089108cc1c0cb6bc741ac73907c30cd731d9dcdfe7fdd3cd3"
             }
+            // Smooth LIN2 from firmware/build_smooth.py; see docs/smooth-brightness.md.
+            Self::RgbZonesCbtnSmooth => {
+                "960c92f56e1c653761ccb33bf7a50da5868645a476d4093a0fb5ffeb1bf69d28"
+            }
             Self::Stock => "01a282431c3d82ffd64aa7095f8e151893f459094e2c5ee08010dba430cffcdd",
         }
     }
@@ -72,6 +83,7 @@ impl Target {
             Self::Rgb => 0xfb45,
             Self::RgbZones => 0x7427,
             Self::RgbZonesCbtn => 0x3964,
+            Self::RgbZonesCbtnSmooth => 0xf738,
             Self::Stock => 0x4531,
         }
     }
@@ -85,7 +97,16 @@ impl Target {
                 profile.supports_line_in() && profile.buttons && !profile.interrupt_toggle_fixed
             }
             Self::RgbZonesCbtn => {
-                profile.supports_line_in() && profile.buttons && profile.interrupt_toggle_fixed
+                profile.supports_line_in()
+                    && profile.buttons
+                    && profile.interrupt_toggle_fixed
+                    && !profile.smooth_brightness
+            }
+            Self::RgbZonesCbtnSmooth => {
+                profile.supports_line_in()
+                    && profile.buttons
+                    && profile.interrupt_toggle_fixed
+                    && profile.smooth_brightness
             }
             Self::Stock => profile.firmware == Firmware::Stock,
         }
@@ -103,14 +124,20 @@ impl Target {
             Self::RgbZonesCbtn => {
                 profile.current() && profile.buttons && !profile.interrupt_toggle_fixed
             }
+            Self::RgbZonesCbtnSmooth => {
+                profile.current() && profile.buttons && !profile.smooth_brightness
+            }
             Self::Stock => profile.supports_rgb(),
         }
     }
 
     pub(crate) fn permits_recovery(self) -> bool {
-        // LIN2 is a full, hash-verified code/constant image. It can complete an
-        // interrupted LIN2 installation on the already-associated port.
-        matches!(self, Self::Rgb | Self::RgbZonesCbtn | Self::Stock)
+        // LIN2 and smooth LIN2 are full, hash-verified code/constant images.
+        // They can complete an interrupted installation on the associated port.
+        matches!(
+            self,
+            Self::Rgb | Self::RgbZonesCbtn | Self::RgbZonesCbtnSmooth | Self::Stock
+        )
     }
 }
 
@@ -138,6 +165,21 @@ fn put_u32(data: &mut [u8], pos: usize, value: u32) {
     data[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+fn apply_xor(data: &mut [u8], patch: &[(usize, &[u8])]) -> Result<()> {
+    for &(offset, delta) in patch {
+        let end = offset
+            .checked_add(delta.len())
+            .ok_or_else(|| error("Smooth firmware patch offset overflow"))?;
+        let bytes = data
+            .get_mut(offset..end)
+            .ok_or_else(|| error("Smooth firmware patch is outside the image"))?;
+        for (byte, xor) in bytes.iter_mut().zip(delta) {
+            *byte ^= xor;
+        }
+    }
+    Ok(())
+}
+
 impl Package {
     pub fn open(target: Target, path: Option<&Path>) -> Result<Self> {
         let raw = if let Some(path) = path {
@@ -149,7 +191,7 @@ impl Package {
             let url = match target {
                 Target::Rgb => RGB_URL,
                 Target::RgbZones => RGB_ZONES_LIN1_URL,
-                Target::RgbZonesCbtn => RGB_ZONES_LIN2_URL,
+                Target::RgbZonesCbtn | Target::RgbZonesCbtnSmooth => RGB_ZONES_LIN2_URL,
                 Target::Stock => STOCK_URL,
             };
             download(url, MAX_DOWNLOAD)?
@@ -161,6 +203,17 @@ impl Package {
             Self::unzip(target, raw)?
         } else {
             raw
+        };
+        let data = if target == Target::RgbZonesCbtnSmooth
+            && hash(&data) == Target::RgbZonesCbtn.sha256()
+        {
+            // The existing release supplies the verified LIN2 base. Apply the
+            // deterministic delta locally, then validate the smooth SHA/CRC.
+            let mut patched = Self::validate(Target::RgbZonesCbtn, data)?.data;
+            apply_xor(&mut patched, smooth_lin2_patch::LIN2_XOR)?;
+            patched
+        } else {
+            data
         };
         Self::validate(target, data)
     }

@@ -75,6 +75,9 @@ fn profile_detail(profile: &Profile) -> &'static str {
         Firmware::Rgb14 => "RGB+ Firmware 1.4 · update available",
         Firmware::Rgb15 if profile.buttons => "RGB+ Firmware 1.5 · CBTN v4 ready",
         Firmware::Rgb15 => "RGB+ Firmware 1.5 · CBTN v4 was not verified",
+        Firmware::RgbZones if profile.buttons && profile.smooth_brightness => {
+            "RGB Zones · CBTN v4 · 103 brightness steps"
+        }
         Firmware::RgbZones if profile.buttons => "RGB Zones · CBTN v4 ready",
         Firmware::RgbZones => "RGB Zones · CBTN v4 was not verified",
         Firmware::Unknown => "SC3 with an unrecognized firmware build",
@@ -553,8 +556,8 @@ impl Runtime {
                 "line_in_problem": self.line_in_problem,
                 "update": rgb_available && !zones,
                 "restore": self.can_prepare(Target::Stock),
-                "zones_install": self.can_prepare(Target::RgbZonesCbtn)
-                    && !profile.is_some_and(|p| p.interrupt_toggle_fixed),
+                "zones_install": self.can_prepare(Target::RgbZonesCbtnSmooth)
+                    && !profile.is_some_and(|p| p.smooth_brightness),
                 "lin1_rollback": self.can_prepare(Target::RgbZones)
                     && profile.is_some_and(|p| p.interrupt_toggle_fixed),
                 "zones_rollback": rgb_available && zones,
@@ -625,6 +628,7 @@ impl Runtime {
                 buttons: true,
                 line_in_route: Some(self.settings.line_in_route),
                 interrupt_toggle_fixed: true,
+                smooth_brightness: true,
             });
             self.detail = "Demo device · simulated USB".into();
             self.active_shortcuts = self.settings.shortcuts;

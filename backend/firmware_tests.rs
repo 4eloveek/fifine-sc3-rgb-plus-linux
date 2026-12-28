@@ -23,6 +23,8 @@ struct Simulator {
     return_line_in: bool,
     initial_fixed: bool,
     return_fixed: bool,
+    initial_smooth: bool,
+    return_smooth: bool,
     boot_on_other_port: bool,
     wrong_ack: bool,
     stale_erase: bool,
@@ -47,8 +49,9 @@ impl Simulator {
     fn new(package: &Package) -> Self {
         let (initial_firmware, return_firmware) = match package.target {
             Target::Rgb => (Firmware::Stock, Firmware::Rgb15),
-            Target::RgbZones => (Firmware::Rgb15, Firmware::RgbZones),
-            Target::RgbZonesCbtn => (Firmware::Rgb15, Firmware::RgbZones),
+            Target::RgbZones | Target::RgbZonesCbtn | Target::RgbZonesCbtnSmooth => {
+                (Firmware::Rgb15, Firmware::RgbZones)
+            }
             Target::Stock => (Firmware::Rgb15, Firmware::Stock),
         };
         Self {
@@ -58,9 +61,17 @@ impl Simulator {
             initial_firmware,
             return_firmware,
             initial_line_in: false,
-            return_line_in: matches!(package.target, Target::RgbZones | Target::RgbZonesCbtn),
+            return_line_in: matches!(
+                package.target,
+                Target::RgbZones | Target::RgbZonesCbtn | Target::RgbZonesCbtnSmooth
+            ),
             initial_fixed: false,
-            return_fixed: matches!(package.target, Target::RgbZonesCbtn),
+            return_fixed: matches!(
+                package.target,
+                Target::RgbZonesCbtn | Target::RgbZonesCbtnSmooth
+            ),
+            initial_smooth: false,
+            return_smooth: package.target == Target::RgbZonesCbtnSmooth,
             boot_on_other_port: false,
             wrong_ack: false,
             stale_erase: false,
@@ -179,10 +190,17 @@ impl Reports for Link {
                             } else {
                                 sim.return_fixed
                             };
-                            report[0x20..0x24].copy_from_slice(if fixed {
-                                b"LIN2"
+                            let smooth = if sim.finalized < 2 {
+                                sim.initial_smooth
                             } else {
+                                sim.return_smooth
+                            };
+                            report[0x20..0x24].copy_from_slice(if !fixed {
                                 b"LIN1"
+                            } else if smooth {
+                                b"S104"
+                            } else {
+                                b"LIN2"
                             });
                         }
                     }
@@ -471,6 +489,7 @@ fn lin2_is_available_from_rgb15_and_lin1_and_lin1_remains_a_rollback() {
         buttons: true,
         line_in_route: None,
         interrupt_toggle_fixed: false,
+        smooth_brightness: false,
     };
     let lin1 = Profile {
         firmware: Firmware::RgbZones,
@@ -478,6 +497,7 @@ fn lin2_is_available_from_rgb15_and_lin1_and_lin1_remains_a_rollback() {
         buttons: true,
         line_in_route: Some(usb::LineInRoute::Both),
         interrupt_toggle_fixed: false,
+        smooth_brightness: false,
     };
     let lin2 = Profile {
         interrupt_toggle_fixed: true,
@@ -491,14 +511,28 @@ fn lin2_is_available_from_rgb15_and_lin1_and_lin1_remains_a_rollback() {
         firmware: Firmware::Rgb14,
         ..rgb15.clone()
     };
+    let smooth = Profile {
+        smooth_brightness: true,
+        ..lin2.clone()
+    };
 
     assert!(Target::RgbZonesCbtn.permits(&rgb15));
     assert!(Target::RgbZonesCbtn.permits(&lin1));
     assert!(Target::RgbZonesCbtn.permits(&legacy_zones));
     assert!(Target::RgbZonesCbtn.matches(&lin2));
+    assert!(!Target::RgbZonesCbtn.matches(&smooth));
     assert!(!Target::RgbZonesCbtn.permits(&lin2));
     assert!(!Target::RgbZonesCbtn.permits(&unsupported));
     assert!(Target::RgbZones.permits(&lin2));
+    assert!(Target::RgbZonesCbtnSmooth.permits(&rgb15));
+    assert!(Target::RgbZonesCbtnSmooth.permits(&lin1));
+    assert!(Target::RgbZonesCbtnSmooth.permits(&legacy_zones));
+    assert!(Target::RgbZonesCbtnSmooth.permits(&lin2));
+    assert!(Target::RgbZonesCbtnSmooth.matches(&smooth));
+    assert!(!Target::RgbZonesCbtnSmooth.matches(&lin2));
+    assert!(!Target::RgbZonesCbtnSmooth.permits(&smooth));
+    assert!(!Target::RgbZonesCbtnSmooth.permits(&unsupported));
+    assert!(Target::RgbZonesCbtnSmooth.permits_recovery());
 }
 
 #[test]
@@ -655,4 +689,53 @@ fn lin2_can_finish_from_the_associated_bootloader_after_interruption() {
     };
     assert!(flash(&mut mock, &selected, &package, |_| {}).is_err());
     assert_eq!(mock.0.borrow().state, State::Idle);
+}
+
+#[test]
+fn smooth_lin2_updates_regular_lin2_and_verifies_the_s104_marker() {
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtnSmooth);
+    let result = flash(&mut mock, &device, &package, |_| {}).unwrap();
+    assert!(result.interrupt_toggle_fixed && result.supports_line_in());
+    assert!(result.smooth_brightness && result.buttons);
+    assert_eq!(mock.0.borrow().data_reports, [1808, 6496]);
+
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtnSmooth);
+    {
+        let mut sim = mock.0.borrow_mut();
+        sim.initial_firmware = Firmware::RgbZones;
+        sim.initial_line_in = true;
+        sim.initial_fixed = true;
+    }
+    let result = flash(&mut mock, &device, &package, |_| {}).unwrap();
+    assert!(result.smooth_brightness && result.interrupt_toggle_fixed);
+
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtnSmooth);
+    mock.0.borrow_mut().return_smooth = false;
+    assert!(flash(&mut mock, &device, &package, |_| {})
+        .unwrap_err()
+        .to_string()
+        .contains("verification failed"));
+
+    let (package, device, mut mock) = fixture(Target::RgbZonesCbtn);
+    mock.0.borrow_mut().return_smooth = true;
+    assert!(flash(&mut mock, &device, &package, |_| {})
+        .unwrap_err()
+        .to_string()
+        .contains("verification failed"));
+}
+
+#[test]
+fn smooth_lin2_can_finish_from_the_associated_bootloader_after_interruption() {
+    let (package, _, mut mock) = fixture(Target::RgbZonesCbtnSmooth);
+    let boot = {
+        let mut sim = mock.0.borrow_mut();
+        sim.kind = Kind::Boot;
+        sim.stage = 1;
+        sim.finalized = 1;
+        sim.device()
+    };
+    let result = flash(&mut mock, &boot, &package, |_| {}).unwrap();
+    assert!(result.smooth_brightness && result.interrupt_toggle_fixed);
+    assert!(!mock.0.borrow().feature_set);
+    assert_eq!(mock.0.borrow().data_reports, [6496]);
 }

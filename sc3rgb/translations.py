@@ -138,7 +138,10 @@ RUSSIAN = {
         "LIN2 — рекомендуемая прошивка для повторных нажатий CUSTOM A–D в Windows; она также содержит RGB Zones и маршрутизацию Line In.",
     "Choose LIN2 File…": "Выбрать файл LIN2…",
     "RGB Zones with CUSTOM A-D and Line In (LIN2)": "RGB Zones с CUSTOM A–D и Line In (LIN2)",
+    "RGB Zones with CUSTOM A-D, Line In and smooth brightness (LIN2)":
+        "RGB Zones с CUSTOM A–D, Line In и плавной яркостью (LIN2)",
     "RGB Zones + Line In · LIN2": "RGB Zones + Line In · LIN2",
+    "RGB Zones + Line In · LIN2 · 103 steps": "RGB Zones + Line In · LIN2 · 103 ступени",
     "Restore RGB Zones (LIN1)": "Вернуть RGB Zones (LIN1)",
     "Read the mixer release counter once. This does not launch an app.":
         "Разово прочитать счётчик отпусканий в микшере. Приложение запускаться не будет.",
@@ -185,6 +188,8 @@ RUSSIAN = {
     "Install RGB Zones (LIN2)": "Установить RGB Zones (LIN2)",
     "Update RGB Zones (LIN2)": "Обновить RGB Zones до LIN2",
     "Downloads the verified RGB Zones LIN2 image from GitHub.": "Проверенный образ RGB Zones LIN2 будет загружен с GitHub.",
+    "Downloads verified LIN2 and prepares the 103-step brightness image.":
+        "Проверенный LIN2 будет загружен, а образ со 103 ступенями яркости — подготовлен локально.",
     "Install RGB+ 1.5 first, then RGB Zones (LIN2).": "Сначала установите RGB+ 1.5, затем RGB Zones (LIN2).",
     "Choose RGB Zones File…": "Файл RGB Zones…",
     "RGB Zones image (*.mva *.MVA)": "Образ RGB Zones (*.mva *.MVA)",
@@ -271,6 +276,7 @@ RUSSIAN = {
     "RGB+ Firmware 1.5 · CBTN v4 ready": "Прошивка RGB+ 1.5 · CBTN v4 готов",
     "RGB+ Firmware 1.5 · CBTN v4 was not verified": "Прошивка RGB+ 1.5 · CBTN v4 не подтверждён",
     "RGB Zones · CBTN v4 ready": "RGB Zones · CBTN v4 готов",
+    "RGB Zones · CBTN v4 · 103 brightness steps": "RGB Zones · CBTN v4 · 103 ступени яркости",
     "RGB Zones · CBTN v4 was not verified": "RGB Zones · CBTN v4 не подтверждён",
     "SC3 with an unrecognized firmware build": "Обнаружена SC3 с неизвестной прошивкой",
     "Connect an SC3 with verified RGB Zones firmware": "Подключите SC3 с проверенной прошивкой RGB Zones",
@@ -298,6 +304,8 @@ RUSSIAN = {
     "Downloading verified RGB Zones firmware": "Загрузка проверенной прошивки RGB Zones",
     "Check the firmware package before writing": "Сначала проверьте пакет прошивки",
     "The selected SC3 changed during preparation": "Выбранная SC3 изменилась во время подготовки",
+    "Smooth firmware patch offset overflow": "Переполнение смещения патча плавной яркости",
+    "Smooth firmware patch is outside the image": "Патч плавной яркости выходит за пределы образа",
     "Another FIFINE SC3 RGB+ instance is running": "FIFINE SC3 RGB+ уже запущено",
     "Demo button simulation is unavailable in hardware mode": "Имитация кнопок доступна только в демо",
     "RGB+ Firmware 1.5 (CBTN v4)": "прошивка RGB+ 1.5 (CBTN v4)",

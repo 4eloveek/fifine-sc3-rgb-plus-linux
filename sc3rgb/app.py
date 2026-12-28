@@ -893,7 +893,7 @@ class Window(QMainWindow):
         repair_layout.setContentsMargins(16, 12, 16, 12)
         repair_layout.addWidget(label("RGB Zones LIN2", "section"))
         repair_layout.addWidget(label("LIN2 is the recommended firmware for repeated CUSTOM A–D events in Windows and includes RGB Zones with Line In routing.", "secondary", wrap=True))
-        self.lin2_file = button("Choose LIN2 File…", action=lambda: self.choose_firmware("rgb_zones_cbtn"))
+        self.lin2_file = button("Choose LIN2 File…", action=lambda: self.choose_firmware("rgb_zones_cbtn_smooth"))
         self.lin2_file.setEnabled(False)
         repair_layout.addWidget(self.lin2_file)
         self.lin1_rollback = button("Restore RGB Zones (LIN1)", action=lambda: self.begin_firmware("rgb_zones"))
@@ -1386,7 +1386,7 @@ class Window(QMainWindow):
             self.zone_dialog = None
 
     def main_firmware_target(self):
-        return "rgb_zones_cbtn" if self.hardware.get("zones_install") else "rgb"
+        return "rgb_zones_cbtn_smooth" if self.hardware.get("zones_install") else "rgb"
 
     def zones_firmware_action(self):
         profile = self.hardware.get("profile") or {}
@@ -1394,7 +1394,7 @@ class Window(QMainWindow):
 
     def choose_firmware(self, target):
         build_dir = PROJECT / "build"
-        local_zones = target in ("rgb_zones", "rgb_zones_cbtn")
+        local_zones = target in ("rgb_zones", "rgb_zones_cbtn", "rgb_zones_cbtn_smooth")
         folder = build_dir if local_zones and build_dir.is_dir() else Path.home()
         types = "RGB Zones image (*.mva *.MVA)" if local_zones else "Firmware (*.mva *.MVA *.zip)"
         path, _ = QFileDialog.getOpenFileName(self, tr("Select SC3 firmware"), str(folder), tr(types),
@@ -1409,6 +1409,7 @@ class Window(QMainWindow):
             "rgb": "Restore RGB+ 1.5" if self.hardware.get("zones_rollback") else "Install RGB+ Firmware",
             "rgb_zones": "Restore RGB Zones (LIN1)",
             "rgb_zones_cbtn": self.zones_firmware_action(),
+            "rgb_zones_cbtn_smooth": self.zones_firmware_action(),
             "stock": "Restore Original Firmware",
         }[target]
         self.firmware_busy = True
@@ -1462,7 +1463,7 @@ class Window(QMainWindow):
         if profile.get("line_in_route") is not None:
             version = "RGB Zones + Line In"
         if profile.get("interrupt_toggle_fixed"):
-            version = "RGB Zones + Line In · LIN2"
+            version = "RGB Zones + Line In · LIN2 · 103 steps" if profile.get("smooth_brightness") else "RGB Zones + Line In · LIN2"
         localize(self.fw_version, "text", "FW: {version}", version=tr(version))
         localize(self.usb_text, "text", "∿  Connected to FIFINE SC3" if connected else "∿  Connect FIFINE SC3")
         self.usb_text.setStyleSheet("color: #45e67c;" if connected else "color: #b0b0b0;")
@@ -1489,7 +1490,7 @@ class Window(QMainWindow):
             shortcut_status = "RGB+ Firmware 1.5 (CBTN v4) is required for Custom Button Shortcuts."
         localize_detail(self.shortcut_detail, "text", shortcut_status)
         can_update = self.hardware.get("update", False)
-        can_install_zones = self.main_firmware_target() == "rgb_zones_cbtn"
+        can_install_zones = self.main_firmware_target() == "rgb_zones_cbtn_smooth"
         can_rollback = self.hardware.get("zones_rollback", False)
         can_prepare = can_update or can_install_zones or can_rollback
         self.enable_rgb.setVisible(can_update or can_install_zones)
@@ -1503,7 +1504,7 @@ class Window(QMainWindow):
         self.fw_rollback.setVisible(can_install_zones and can_rollback)
         localize(self.current_fw, "text", "Current: {version}", version=tr(status if recovery else version))
         if can_install_zones:
-            localize(self.fw_help, "text", "Downloads the verified RGB Zones LIN2 image from GitHub.")
+            localize(self.fw_help, "text", "Downloads verified LIN2 and prepares the 103-step brightness image.")
         elif can_update and not recovery:
             localize(self.fw_help, "text", "Install RGB+ 1.5 first, then RGB Zones (LIN2).")
         else:

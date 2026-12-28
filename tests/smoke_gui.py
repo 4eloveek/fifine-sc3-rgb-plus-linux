@@ -366,7 +366,7 @@ def main():
 
         # Simulate the status that the backend reports after booting ordinary RGB+ 1.5.
         demo_hardware = window.hardware
-        legacy_profile = {**demo_hardware["profile"], "line_in_route": None, "interrupt_toggle_fixed": False}
+        legacy_profile = {**demo_hardware["profile"], "line_in_route": None, "interrupt_toggle_fixed": False, "smooth_brightness": False}
         window.hardware = {**demo_hardware, "profile": legacy_profile, "line_in_available": False,
                            "zones_install": True, "zones_rollback": True}
         window.sync_status()
@@ -381,7 +381,7 @@ def main():
         assert window.fw_update.text() == "Установить RGB Zones (LIN2)" and window.fw_update.isEnabled()
         with patch.object(bridge, "send", wraps=bridge.send) as sent:
             window.fw_update.click()
-            sent.assert_called_once_with("prepare_firmware", target="rgb_zones_cbtn", path=None)
+            sent.assert_called_once_with("prepare_firmware", target="rgb_zones_cbtn_smooth", path=None)
         until(lambda: not window.firmware_busy)
         assert "Сначала подключите совместимую FIFINE SC3" in window.firmware_dialog.detail.text()
         assert window.firmware_dialog.windowTitle() == "Установить RGB Zones (LIN2)"
@@ -389,7 +389,8 @@ def main():
         window.hardware = {**demo_hardware, "zones_rollback": True}
         window.sync_status()
         assert window.fw_update.text() == "Вернуть RGB+ 1.5"
-        window.hardware = {**demo_hardware, "profile": {**demo_hardware["profile"], "interrupt_toggle_fixed": False},
+        window.hardware = {**demo_hardware, "profile": {**demo_hardware["profile"], "interrupt_toggle_fixed": False,
+                                                         "smooth_brightness": False},
                            "zones_install": True, "lin1_rollback": False}
         window.open_settings(2)
         window.sync_status()
@@ -397,14 +398,14 @@ def main():
         with patch.object(QFileDialog, "getOpenFileName", return_value=("candidate.mva", "")), \
                 patch.object(bridge, "send", wraps=bridge.send) as sent:
             window.lin2_file.click()
-            sent.assert_called_once_with("prepare_firmware", target="rgb_zones_cbtn", path="candidate.mva")
+            sent.assert_called_once_with("prepare_firmware", target="rgb_zones_cbtn_smooth", path="candidate.mva")
         until(lambda: not window.firmware_busy)
         assert window.firmware_dialog.windowTitle() == "Обновить RGB Zones до LIN2"
         window.firmware_dialog.reject()
         window.hardware = {**demo_hardware, "zones_install": False, "lin1_rollback": True}
         window.sync_status()
         assert not window.lin2_file.isEnabled() and window.lin1_rollback.isVisible()
-        assert "LIN2" in window.fw_version.text()
+        assert "LIN2" in window.fw_version.text() and "103" in window.fw_version.text()
         with patch.object(bridge, "send", wraps=bridge.send) as sent:
             window.lin1_rollback.click()
             sent.assert_called_once_with("prepare_firmware", target="rgb_zones", path=None)

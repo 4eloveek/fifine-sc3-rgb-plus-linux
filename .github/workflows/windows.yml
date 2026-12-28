@@ -65,6 +65,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           target/release/sc3-rgb-backend.exe verify-image rgb-zones-cbtn
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          target/release/sc3-rgb-backend.exe verify-image rgb-zones-cbtn-smooth
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Qt and Rust demo
         env:
           QT_QPA_PLATFORM: offscreen

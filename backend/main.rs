@@ -75,9 +75,10 @@ fn run(args: &[String]) -> Result<()> {
                 Some("rgb") => Target::Rgb,
                 Some("rgb-zones") => Target::RgbZones,
                 Some("rgb-zones-cbtn") => Target::RgbZonesCbtn,
+                Some("rgb-zones-cbtn-smooth") => Target::RgbZonesCbtnSmooth,
                 Some("stock") => Target::Stock,
                 _ => return Err(error(
-                    "Usage: verify-image <rgb|rgb-zones|rgb-zones-cbtn|stock> [file.mva|file.zip]",
+                    "Usage: verify-image <rgb|rgb-zones|rgb-zones-cbtn|rgb-zones-cbtn-smooth|stock> [file.mva|file.zip]",
                 )),
             };
             let package = Package::open(target, args.get(2).map(Path::new))?;
@@ -85,7 +86,7 @@ fn run(args: &[String]) -> Result<()> {
             Ok(())
         }
         None | Some("--help" | "-h") => {
-            println!("sc3-rgb-backend {}\n\nserve [--demo] | status | probe | button-status | watch-buttons [seconds] | verify-image <rgb|rgb-zones|rgb-zones-cbtn|stock> [file]", env!("CARGO_PKG_VERSION"));
+            println!("sc3-rgb-backend {}\n\nserve [--demo] | status | probe | button-status | watch-buttons [seconds] | verify-image <rgb|rgb-zones|rgb-zones-cbtn|rgb-zones-cbtn-smooth|stock> [file]", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         _ => Err(error("Unknown command. Use --help.")),

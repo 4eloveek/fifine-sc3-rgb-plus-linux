@@ -183,6 +183,7 @@ pub struct Profile {
     pub buttons: bool,
     pub line_in_route: Option<LineInRoute>,
     pub interrupt_toggle_fixed: bool,
+    pub smooth_brightness: bool,
 }
 
 impl Profile {
@@ -494,7 +495,10 @@ fn query(
 fn line_in_reply(reply: &[u8]) -> Option<LineInRoute> {
     if !reply.starts_with(b"SC3R\x11\x15\x01\x00")
         || reply.get(0x10..0x15) != Some(b"CBTN\x04")
-        || !matches!(reply.get(0x1c..0x24), Some(b"RZ12LIN1" | b"RZ12LIN2"))
+        || !matches!(
+            reply.get(0x1c..0x24),
+            Some(b"RZ12LIN1" | b"RZ12LIN2" | b"RZ12S104")
+        )
     {
         return None;
     }
@@ -520,8 +524,10 @@ pub fn probe(connection: &mut dyn Reports, event_descriptor: bool) -> Result<Pro
         r.starts_with(b"SC3R")
     })?;
     let line_in_route = rgb.as_deref().and_then(line_in_reply);
-    let interrupt_toggle_fixed = line_in_route.is_some()
-        && rgb.as_deref().and_then(|reply| reply.get(0x20..0x24)) == Some(b"LIN2");
+    let marker = rgb.as_deref().and_then(|reply| reply.get(0x20..0x24));
+    let smooth_brightness = line_in_route.is_some() && marker == Some(b"S104");
+    let interrupt_toggle_fixed =
+        line_in_route.is_some() && matches!(marker, Some(b"LIN2" | b"S104"));
     let (firmware, cbtn) = if let Some(reply) = rgb {
         let kind = match reply.get(..8) {
             Some(b"SC3R\x11\x14\x01\x00") => Firmware::Rgb14,
@@ -553,6 +559,7 @@ pub fn probe(connection: &mut dyn Reports, event_descriptor: bool) -> Result<Pro
         buttons: false,
         line_in_route,
         interrupt_toggle_fixed,
+        smooth_brightness,
     };
     profile.buttons = profile.current() && event_descriptor;
     Ok(profile)
@@ -1208,6 +1215,52 @@ mod tests {
         drain_releases(&sender).unwrap();
         assert_eq!(sender.resets.get(), 3);
         assert_eq!(sender.queue.borrow().len(), 99);
+    }
+
+    #[test]
+    fn probe_attests_lin2_and_smooth_lin2_replies() {
+        struct Link {
+            marker: [u8; 4],
+            reply: Vec<u8>,
+        }
+        impl Reports for Link {
+            fn output(&mut self, report: &[u8; 256], _: Duration) -> Result<()> {
+                self.reply = match &report[..6] {
+                    b"\xa5\x5a\x00\x00\x16\x00" => VERSION_REPLY.to_vec(),
+                    b"\xa5\x5a\xfc\x01\x02\x16" => {
+                        let mut reply = padded(b"SC3R\x11\x15\x01\x00");
+                        reply[0x10..0x15].copy_from_slice(b"CBTN\x04");
+                        reply[0x1c..0x20].copy_from_slice(b"RZ12");
+                        reply[0x20..0x24].copy_from_slice(&self.marker);
+                        reply[0x24] = 1;
+                        reply.to_vec()
+                    }
+                    other => panic!("unexpected probe command: {other:?}"),
+                };
+                Ok(())
+            }
+            fn input(&mut self, _: Duration) -> Result<Vec<u8>> {
+                Ok(self.reply.clone())
+            }
+            fn set_feature(&mut self, _: &[u8; 8]) -> Result<()> {
+                panic!("unexpected feature report")
+            }
+            fn get_feature(&mut self) -> Result<Vec<u8>> {
+                panic!("unexpected feature report")
+            }
+        }
+        for (marker, smooth) in [(*b"LIN2", false), (*b"S104", true)] {
+            let mut link = Link {
+                marker,
+                reply: vec![],
+            };
+            let profile = probe(&mut link, true).unwrap();
+            assert_eq!(profile.firmware, Firmware::RgbZones);
+            assert_eq!(profile.cbtn, 4);
+            assert!(profile.buttons && profile.interrupt_toggle_fixed);
+            assert_eq!(profile.line_in_route, Some(LineInRoute::Headphones));
+            assert_eq!(profile.smooth_brightness, smooth);
+        }
     }
 
     #[test]
